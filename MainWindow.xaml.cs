@@ -1879,12 +1879,34 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
         if (!fileInfo.Exists || fileInfo.Length > MaxBackupFileSizeBytes)
             throw new InvalidDataException("Файл сохранения отсутствует или превышает допустимый размер (10 МБ).");
 
-        BackupData? backup = JsonSerializer.Deserialize<BackupData>(File.ReadAllText(path));
-        if (backup is null || backup.FormatVersion != 1 || backup.Nations.Count != 8 ||
+        BackupData? backup;
+        try
+        {
+            backup = JsonSerializer.Deserialize<BackupData>(File.ReadAllText(path));
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("Файл сохранения содержит повреждённые или несовместимые данные.", ex);
+        }
+
+        // JSON can explicitly contain null even for non-nullable C# properties.
+        // Validate the complete object graph before any restore code enumerates it.
+        if (backup is null || backup.FormatVersion != 1 ||
+            backup.Nations is null || backup.Nations.Count != 8 ||
+            backup.Events is null || backup.Events.Count > 25 ||
             backup.Player < 0 || backup.Player >= backup.Nations.Count ||
+            backup.Selected < -1 || backup.Selected >= backup.Nations.Count ||
+            backup.Month is < 1 or > 12 || backup.Year < 1 ||
+            backup.Nations.Any(n => n is null ||
+                string.IsNullOrWhiteSpace(n.Name) || n.Name.Length > 80 ||
+                n.Population < 0 || n.Coders < 0 || n.Wealth < 0 ||
+                n.BorderTanks is { Length: > 8 }) ||
             backup.Nations.Select(n => n.Name).Distinct(StringComparer.Ordinal).Count() != 8 ||
-            backup.Nations.Any(n => string.IsNullOrWhiteSpace(n.Name) || n.Population < 0 || n.Coders < 0 || n.Wealth < 0))
+            backup.Events.Any(entry => entry is null || entry.Length > 2_000))
             throw new InvalidDataException("Файл не является корректной резервной копией NEXUS.");
+
+        if (backup.MapVersion == 2 && backup.Regions is { Count: > MaxRegionsCount })
+            throw new InvalidDataException("Сохранение содержит слишком много регионов.");
 
         return backup;
     }
@@ -1932,10 +1954,10 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
         {
             var seenIds = new HashSet<int>();
             var validatedRegions = new List<RegionState>(Math.Min(MaxRegionsCount, backup.Regions.Count));
-            foreach (RegionState r in backup.Regions.OrderBy(r => r.Id))
+            foreach (RegionState? r in backup.Regions.OrderBy(r => r?.Id ?? int.MaxValue))
             {
                 if (validatedRegions.Count >= MaxRegionsCount) break;
-                if (r.Id < 0 || !seenIds.Add(r.Id)) continue;
+                if (r is null || r.Id < 0 || !seenIds.Add(r.Id)) continue;
                 if (r.Owner < -1 || r.Owner >= nations.Count) continue;
                 if (!double.IsFinite(r.X) || !double.IsFinite(r.Y) || r.X is < 0 or > 1 || r.Y is < 0 or > 1) continue;
                 validatedRegions.Add(new RegionState
@@ -1981,7 +2003,8 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
         month = Math.Clamp(backup.Month, 1, 12);
         year = Math.Clamp(backup.Year, 1, int.MaxValue);
         EventList.Items.Clear();
-        foreach (string entry in backup.Events.Take(25)) EventList.Items.Add(entry);
+        foreach (string entry in backup.Events.Take(25))
+            if (!string.IsNullOrWhiteSpace(entry)) EventList.Items.Add(entry.Length > 2_000 ? entry[..2_000] : entry);
         mapGeometryNeedsRebuild = true;
     }
 
