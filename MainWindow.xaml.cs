@@ -1349,36 +1349,55 @@ public partial class MainWindow : Window
         });
     }
 
-    private static readonly BitmapImage FactorySprite = LoadFactorySprite();
+    private static readonly Lazy<BitmapImage?> FactorySprite = new(LoadFactorySprite, LazyThreadSafetyMode.ExecutionAndPublication);
 
-    private static BitmapImage LoadFactorySprite()
+    private static BitmapImage? LoadFactorySprite()
     {
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.UriSource = new Uri("pack://application:,,,/Assets/factory-approved.png", UriKind.Absolute);
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
-        bitmap.EndInit();
-        bitmap.Freeze();
-        return bitmap;
+        try
+        {
+            // Resolve the compiled WPF Resource from the application assembly.
+            // Use a stream and OnLoad so the file is detached before the stream closes.
+            var resource = Application.GetResourceStream(new Uri("/Assets/factory-approved.png", UriKind.Relative));
+            if (resource?.Stream is null)
+                return null;
+
+            using (resource.Stream)
+            {
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.StreamSource = resource.Stream;
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+                bitmap.EndInit();
+                bitmap.Freeze();
+                return bitmap;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Factory sprite load failed: {ex}");
+            return null;
+        }
     }
 
     private void AddFactoryTo(Canvas container, double x, double y, double scale)
     {
-        // Use the exact approved artwork as a transparent sprite instead of
-        // approximating it with a different hand-drawn factory silhouette.
-        const double width = 54.0;
-        const double height = 66.0;
+        // Preserve the approved sprite's full silhouette and give it enough
+        // horizontal room: the previous 54x66 viewport squeezed the facade.
+        var spriteSource = FactorySprite.Value;
+        if (spriteSource is null)
+            return;
+
         var sprite = new Image
         {
-            Source = FactorySprite,
-            Width = width * scale,
-            Height = height * scale,
-            Stretch = System.Windows.Media.Stretch.Uniform,
+            Source = spriteSource,
+            Width = 70.0 * scale,
+            Height = 66.0 * scale,
+            Stretch = System.Windows.Media.Stretch.Fill,
             SnapsToDevicePixels = true,
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(sprite, x);
+        Canvas.SetLeft(sprite, x - 8.0 * scale);
         Canvas.SetTop(sprite, y - 33.0 * scale);
         container.Children.Add(sprite);
     }
