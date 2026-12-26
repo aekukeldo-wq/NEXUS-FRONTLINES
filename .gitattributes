@@ -1,0 +1,9 @@
+# Count the actual application source as the repository's programming language.
+*.cs linguist-detectable=true
+
+# Legacy web source is not part of the current native WPF application.
+*.html linguist-detectable=false
+*.htm linguist-detectable=false
+*.js linguist-detectable=false
+*.mjs linguist-detectable=false
+*.cjs linguist-detectable=false
