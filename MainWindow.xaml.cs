@@ -28,7 +28,6 @@ public sealed class Nation
     {
         get
         {
-            // The values are bounded before multiplication to prevent overflow.
             long income = 100;
             income = AddBounded(income, (long)Roads * 25);
             income = AddBounded(income, (long)Factories * 55);
@@ -70,40 +69,38 @@ public partial class MainWindow : Window
     private int year = 1;
     private bool paused = true;
 
+    // Each adjacent pair shares an edge. Regions are deliberately non-overlapping.
+    // The top and bottom rows meet along a gently irregular border.
     private readonly Point[][] regions =
     {
-        new[] { new Point(.03,.07), new Point(.26,.05), new Point(.30,.22), new Point(.25,.38), new Point(.06,.36), new Point(.02,.23) },
-        new[] { new Point(.30,.05), new Point(.53,.05), new Point(.55,.22), new Point(.48,.38), new Point(.30,.22) },
-        new[] { new Point(.58,.06), new Point(.97,.08), new Point(.96,.36), new Point(.77,.39), new Point(.55,.22) },
-        new[] { new Point(.02,.41), new Point(.25,.40), new Point(.30,.62), new Point(.24,.95), new Point(.04,.91) },
-        new[] { new Point(.30,.41), new Point(.47,.40), new Point(.53,.62), new Point(.46,.95), new Point(.25,.95), new Point(.30,.62) },
-        new[] { new Point(.55,.41), new Point(.76,.42), new Point(.81,.64), new Point(.72,.95), new Point(.46,.95), new Point(.53,.62) },
-        new[] { new Point(.78,.41), new Point(.97,.38), new Point(.98,.92), new Point(.74,.95), new Point(.81,.64) },
-        new[] { new Point(.43,.24), new Point(.55,.22), new Point(.77,.39), new Point(.55,.41), new Point(.47,.40) }
+        new[] { new Point(0,0), new Point(.25,0), new Point(.25,.48), new Point(0,.51) },
+        new[] { new Point(.25,0), new Point(.50,0), new Point(.50,.47), new Point(.25,.48) },
+        new[] { new Point(.50,0), new Point(.75,0), new Point(.75,.51), new Point(.50,.47) },
+        new[] { new Point(.75,0), new Point(1,0), new Point(1,.49), new Point(.75,.51) },
+        new[] { new Point(0,.51), new Point(.25,.48), new Point(.25,1), new Point(0,1) },
+        new[] { new Point(.25,.48), new Point(.50,.47), new Point(.50,1), new Point(.25,1) },
+        new[] { new Point(.50,.47), new Point(.75,.51), new Point(.75,1), new Point(.50,1) },
+        new[] { new Point(.75,.51), new Point(1,.49), new Point(1,1), new Point(.75,1) }
     };
 
     public MainWindow()
     {
         InitializeComponent();
         timer.Tick += (_, _) => Tick();
-
         Loaded += (_, _) =>
         {
             DrawMap();
             UpdateUi();
             NewGame_Click(this, new RoutedEventArgs());
         };
-
         SizeChanged += (_, _) => DrawMap();
         Closed += (_, _) => timer.Stop();
-
         CreateInitialNations();
     }
 
     private void CreateInitialNations()
     {
         nations.Clear();
-
         string[] definitions =
         {
             "Республика Нексус|NEXUS|#65BDA5|420000|42|54|1200|1|8400",
@@ -136,33 +133,42 @@ public partial class MainWindow : Window
 
     private void DrawMap()
     {
-        if (MapCanvas.ActualWidth < 10 || MapCanvas.ActualHeight < 10 || nations.Count != regions.Length)
+        if (MapCanvas.ActualWidth < 10 || MapCanvas.ActualHeight < 10 ||
+            nations.Count != regions.Length)
             return;
 
         MapCanvas.Children.Clear();
         double width = MapCanvas.ActualWidth;
         double height = MapCanvas.ActualHeight;
+        const double inset = 12;
+        double mapWidth = Math.Max(1, width - inset * 2);
+        double mapHeight = Math.Max(1, height - inset * 2);
 
         MapCanvas.Children.Add(new Ellipse
         {
-            Width = width * .96,
-            Height = height * .92,
+            Width = mapWidth * .98,
+            Height = mapHeight * .96,
             Fill = new SolidColorBrush(Color.FromRgb(197, 217, 213)),
             IsHitTestVisible = false
         });
+        Canvas.SetLeft(MapCanvas.Children[^1], inset + mapWidth * .01);
+        Canvas.SetTop(MapCanvas.Children[^1], inset + mapHeight * .02);
 
         for (int i = 0; i < regions.Length; i++)
         {
-            Point[] points = regions[i].Select(point => new Point(point.X * width, point.Y * height)).ToArray();
+            Point[] points = regions[i]
+                .Select(p => new Point(inset + p.X * mapWidth, inset + p.Y * mapHeight))
+                .ToArray();
+
             var polygon = new Polygon
             {
                 Points = new PointCollection(points),
                 Fill = new SolidColorBrush(nations[i].Color),
-                Stroke = selected == i ? Brushes.DarkSlateGray : Brushes.WhiteSmoke,
-                StrokeThickness = selected == i ? 5 : 3,
-                Tag = i
+                Stroke = selected == i ? new SolidColorBrush(Color.FromRgb(24, 58, 67)) : Brushes.WhiteSmoke,
+                StrokeThickness = selected == i ? 4 : 2,
+                Tag = i,
+                ToolTip = nations[i].Name
             };
-
             polygon.MouseLeftButtonDown += (_, args) =>
             {
                 selected = (int)polygon.Tag;
@@ -170,32 +176,29 @@ public partial class MainWindow : Window
                 UpdateUi();
                 args.Handled = true;
             };
-
             MapCanvas.Children.Add(polygon);
 
-            Point center = new(points.Average(point => point.X), points.Average(point => point.Y));
-            AddLabel(nations[i].Tag, center.X - 30, center.Y - 18, 18, true);
-            AddLabel(Short(nations[i].Population), center.X - 30, center.Y + 5, 12, false);
+            double centerX = points.Average(p => p.X);
+            double centerY = points.Average(p => p.Y);
+            AddLabel(nations[i].Tag, centerX, centerY - 11, 17, true);
+            AddLabel(Short(nations[i].Population), centerX, centerY + 13, 11, false);
 
             if (i == player)
             {
                 var marker = new Ellipse
                 {
-                    Width = 13,
-                    Height = 13,
-                    Fill = Brushes.DarkGreen,
-                    Stroke = Brushes.White,
-                    StrokeThickness = 2,
+                    Width = 11, Height = 11, Fill = Brushes.DarkGreen,
+                    Stroke = Brushes.White, StrokeThickness = 2,
                     IsHitTestVisible = false
                 };
-                Canvas.SetLeft(marker, center.X - 6);
-                Canvas.SetTop(marker, center.Y - 48);
+                Canvas.SetLeft(marker, centerX - 5.5);
+                Canvas.SetTop(marker, centerY - 38);
                 MapCanvas.Children.Add(marker);
             }
         }
     }
 
-    private void AddLabel(string value, double x, double y, double size, bool bold)
+    private void AddLabel(string value, double centerX, double y, double size, bool bold)
     {
         var label = new TextBlock
         {
@@ -205,28 +208,36 @@ public partial class MainWindow : Window
             FontWeight = bold ? FontWeights.Bold : FontWeights.Normal,
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(label, x);
+        label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Canvas.SetLeft(label, centerX - label.DesiredSize.Width / 2);
         Canvas.SetTop(label, y);
         MapCanvas.Children.Add(label);
     }
 
     private static string Num(long value) =>
         value.ToString("N0", CultureInfo.GetCultureInfo("ru-RU"));
-
     private static string Short(long value) => Num(value);
     private static string Cash(long value) => "₡ " + Num(value);
 
     private void UpdateUi()
     {
-        if (player < 0 || player >= nations.Count)
+        bool hasSelection = selected >= 0 && selected < nations.Count;
+        DevelopmentPanel.IsEnabled = hasSelection;
+        if (!hasSelection)
         {
             CountryTitle.Text = "Государство не выбрано";
-            SelectedInfo.Text = "Начни новую игру и выбери государство.";
+            SelectedInfo.Text = "Выбери государство на карте.";
+            BuildingsText.Text = "";
+            MoneyText.Text = PopulationText.Text = CodersText.Text =
+                IncomeText.Text = LifeText.Text = EducationText.Text = "—";
+            TurnLabel.Text = $"Год {year} · Месяц {month}";
             return;
         }
 
-        Nation country = nations[player];
-        CountryTitle.Text = country.Name;
+        Nation country = nations[selected];
+        CountryTitle.Text = selected == player
+            ? country.Name + " · ТВОЯ СТРАНА"
+            : country.Name + " · УПРАВЛЕНИЕ";
         MoneyText.Text = Cash(country.Wealth);
         PopulationText.Text = Short(country.Population);
         CodersText.Text = Short(country.Coders);
@@ -237,22 +248,10 @@ public partial class MainWindow : Window
             $"Школы: {country.Schools} · Дороги: {country.Roads}\n" +
             $"Академии: {country.Academies} · Заводы: {country.Factories}\n" +
             $"ИИ: {country.Ai} ур. · Техника: {country.Tanks}";
-
         TurnLabel.Text = $"Год {year} · Месяц {month}";
-
-        if (selected >= 0 && selected < nations.Count)
-        {
-            Nation inspected = nations[selected];
-            SelectedInfo.Text =
-                $"{inspected.Name}\nНаселение: {Short(inspected.Population)}\n" +
-                $"Образование: {inspected.Education}% · Уровень жизни: {inspected.Life}%\n" +
-                $"ИИ: {inspected.Ai} уровень\n" +
-                (selected == player ? "Это твоя страна." : "Независимое государство.");
-        }
-        else
-        {
-            SelectedInfo.Text = "Выбери государство на карте.";
-        }
+        SelectedInfo.Text = selected == player
+            ? "Это государство, с которого началась твоя кампания. Выбирай любую страну на карте, чтобы переключить управление."
+            : $"Ты управляешь страной «{country.Name}». Все покупки и улучшения будут применяться именно к ней. Твоя стартовая страна: {nations[player].Name}.";
     }
 
     private void Log(string message)
@@ -264,72 +263,55 @@ public partial class MainWindow : Window
 
     private void Build_Click(object sender, RoutedEventArgs args)
     {
-        if (player < 0 || player >= nations.Count || sender is not Button button || button.Tag is not string key)
+        if (selected < 0 || selected >= nations.Count ||
+            sender is not Button button || button.Tag is not string key)
             return;
 
-        Nation country = nations[player];
+        Nation country = nations[selected];
         int cost = key switch
         {
-            "school" => 300,
-            "road" => 250,
-            "academy" => 500,
-            "factory" => 650,
-            "ai" => 450,
-            "tank" => 400,
-            _ => 0
+            "school" => 300, "road" => 250, "academy" => 500,
+            "factory" => 650, "ai" => 450, "tank" => 400, _ => 0
         };
-
-        if (cost == 0)
-            return;
+        if (cost == 0) return;
 
         if (key == "tank" && country.Factories == 0)
         {
-            Log("Сначала построй завод.");
+            Log($"Для техники сначала нужен завод в стране «{country.Name}».");
             return;
         }
-
         if (country.Wealth < cost)
         {
-            Log("Недостаточно средств.");
+            Log($"В казне страны «{country.Name}» недостаточно средств.");
             return;
         }
 
         country.Wealth -= cost;
-
         switch (key)
         {
             case "school":
                 country.Schools = GameRules.IncrementClamped(country.Schools);
                 country.Education = Math.Min(100, country.Education + 2);
                 break;
-            case "road":
-                country.Roads = GameRules.IncrementClamped(country.Roads);
-                break;
+            case "road": country.Roads = GameRules.IncrementClamped(country.Roads); break;
             case "academy":
                 country.Academies = GameRules.IncrementClamped(country.Academies);
                 country.Coders = GameRules.AddClamped(country.Coders, 1_500, GameRules.MaxCoders);
                 country.Education = Math.Min(100, country.Education + 3);
                 break;
-            case "factory":
-                country.Factories = GameRules.IncrementClamped(country.Factories);
-                break;
-            case "ai":
-                country.Ai = GameRules.IncrementClamped(country.Ai);
-                break;
-            case "tank":
-                country.Tanks = GameRules.IncrementClamped(country.Tanks);
-                break;
+            case "factory": country.Factories = GameRules.IncrementClamped(country.Factories); break;
+            case "ai": country.Ai = GameRules.IncrementClamped(country.Ai); break;
+            case "tank": country.Tanks = GameRules.IncrementClamped(country.Tanks); break;
         }
 
-        Log("Постройка завершена: " + key);
+        Log($"Страна «{country.Name}»: завершено улучшение «{key}».");
         UpdateUi();
+        DrawMap();
     }
 
     private void Tick()
     {
-        if (paused || player < 0 || player >= nations.Count)
-            return;
-
+        if (paused || player < 0 || player >= nations.Count) return;
         if (++month > 12)
         {
             month = 1;
@@ -339,17 +321,14 @@ public partial class MainWindow : Window
         foreach (Nation country in nations)
         {
             country.Wealth = GameRules.AddClamped(country.Wealth, country.Income, GameRules.MaxMoney);
-
             if (country.Population < GameRules.MaxPopulation)
             {
                 double grown = country.Population * 1.0015;
                 country.Population = (long)Math.Min(GameRules.MaxPopulation, Math.Ceiling(grown));
             }
-
             double specialistGrowth = country.Population * (country.Education / 100.0) * .00008 * country.Ai;
             long addedSpecialists = specialistGrowth >= GameRules.MaxCoders
-                ? GameRules.MaxCoders
-                : Math.Max(0, (long)specialistGrowth);
+                ? GameRules.MaxCoders : Math.Max(0, (long)specialistGrowth);
             country.Coders = GameRules.AddClamped(country.Coders, addedSpecialists, GameRules.MaxCoders);
         }
 
@@ -359,16 +338,13 @@ public partial class MainWindow : Window
             if (otherIndex >= player) otherIndex++;
             Log(nations[otherIndex].Name + " развивает свою экономику.");
         }
-
         UpdateUi();
         DrawMap();
     }
 
     private void Pause_Click(object sender, RoutedEventArgs args)
     {
-        if (player < 0)
-            return;
-
+        if (player < 0) return;
         paused = !paused;
         PauseButton.Content = paused ? "Продолжить" : "Пауза";
     }
@@ -377,80 +353,57 @@ public partial class MainWindow : Window
     {
         paused = true;
         timer.Stop();
-
         var dialog = new Window
         {
-            Title = "Выбор государства",
-            Width = 470,
-            Height = 340,
+            Title = "Выбор государства", Width = 470, Height = 340,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Owner = this,
-            ResizeMode = ResizeMode.NoResize,
-            Background = new SolidColorBrush(Color.FromRgb(23, 38, 52))
+            Owner = this, ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(23, 38, 52)),
+            Foreground = Brushes.White
         };
-
         var panel = new StackPanel { Margin = new Thickness(18) };
         panel.Children.Add(new TextBlock
         {
-            Text = "Выбери государство",
-            FontSize = 22,
-            FontWeight = FontWeights.Bold,
-            Margin = new Thickness(0, 0, 0, 12)
+            Text = "Выбери государство", FontSize = 22,
+            FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 12)
         });
-
         var chooser = new ComboBox
         {
-            ItemsSource = nations.Select(nation => nation.Name).ToList(),
-            SelectedIndex = 0,
-            Padding = new Thickness(8),
-            FontSize = 15
+            ItemsSource = nations.Select(n => n.Name).ToList(),
+            SelectedIndex = 0, Padding = new Thickness(8), FontSize = 15
         };
         panel.Children.Add(chooser);
         panel.Children.Add(new TextBlock
         {
-            Text = "Ты управляешь выбранной страной. Остальные государства развиваются самостоятельно.",
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 12, 0, 20),
+            Text = "Выбери стартовую страну. Во время игры можно переключать управление на любое государство прямо на карте.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 20),
             Foreground = Brushes.LightGray
         });
-
         var startButton = new Button
         {
-            Content = "Начать игру",
-            Padding = new Thickness(16, 10, 16, 10),
+            Content = "Начать игру", Padding = new Thickness(16, 10, 16, 10),
             Background = new SolidColorBrush(Color.FromRgb(39, 118, 95))
         };
-
         startButton.Click += (_, _) =>
         {
             int chosenPlayer = chooser.SelectedIndex;
-            if (chosenPlayer < 0 || chosenPlayer >= nations.Count)
-                return;
-
-            // A new campaign always starts from clean baseline state.
+            if (chosenPlayer < 0 || chosenPlayer >= nations.Count) return;
             CreateInitialNations();
             player = chosenPlayer;
             selected = chosenPlayer;
-            month = 1;
-            year = 1;
-            paused = false;
+            month = 1; year = 1; paused = false;
             EventList.Items.Clear();
-
             timer.Start();
             dialog.DialogResult = true;
             dialog.Close();
-
-            Log("Ты возглавил государство «" + nations[player].Name + "».");
+            Log("Ты начал кампанию со страной «" + nations[player].Name + "».");
             PauseButton.Content = "Пауза";
             UpdateUi();
             DrawMap();
         };
-
         panel.Children.Add(startButton);
         dialog.Content = panel;
         dialog.ShowDialog();
-
-        // Closing the chooser with Escape/X must never leave a running timer.
         if (player < 0)
         {
             paused = true;
