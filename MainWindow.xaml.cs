@@ -23,6 +23,8 @@ public sealed class Nation
     public int Academies { get; set; }
     public int Factories { get; set; }
     public int Tanks { get; set; }
+    public int Troops { get; set; } = 100;
+    public bool AtWar { get; set; }
 
     public long Income
     {
@@ -93,6 +95,7 @@ public partial class MainWindow : Window
         };
         SizeChanged += (_, _) => DrawMap();
         Closed += (_, _) => timer.Stop();
+        VersionLabel.Text = "Версия " + (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0");
         CreateInitialNations();
     }
 
@@ -102,7 +105,7 @@ public partial class MainWindow : Window
         string[] definitions =
         {
             "ChatGPT|CHATGPT|#E7EEE9|420000|42|54|1200|1|8400",
-            "Grok|GROK|#333B43|510000|38|49|950|1|6500",
+            "Grok|GROK|#65717D|510000|38|49|950|1|6500",
             "Claude|CLAUDE|#D97757|680000|61|67|1800|2|15400",
             "Gemini|GEMINI|#8C9CF4|350000|47|58|800|1|7200",
             "DeepSeek|DEEPSEEK|#4AA8E8|760000|72|74|2300|3|22000",
@@ -179,9 +182,11 @@ public partial class MainWindow : Window
 
             double centerX = points.Average(p => p.X);
             double centerY = points.Average(p => p.Y);
-            AddLabel(nations[i].Tag, centerX, centerY - 17, 15, true);
-            AddLabel(Short(nations[i].Population), centerX, centerY + 5, 11, false);
-            DrawInfrastructure(nations[i], centerX + mapWidth * .065, centerY + mapHeight * .12, mapWidth, mapHeight);
+            Color textColor = GetReadableTextColor(nations[i].Color);
+            AddLabel(nations[i].Tag, centerX, centerY - 17, 15, true, textColor);
+            AddLabel(Short(nations[i].Population), centerX, centerY + 5, 11, false, textColor);
+            // Place infrastructure in a spread-out cluster rather than stacking it on the label.
+            DrawInfrastructure(nations[i], centerX - mapWidth * .055, centerY + mapHeight * .12, mapWidth, mapHeight);
 
             if (i == player)
             {
@@ -315,12 +320,19 @@ public partial class MainWindow : Window
         MapCanvas.Children.Add(door);
     }
 
-    private void AddLabel(string value, double centerX, double y, double size, bool bold)
+    private static Color GetReadableTextColor(Color background)
+    {
+        double luminance = (0.2126 * background.R + 0.7152 * background.G + 0.0722 * background.B) / 255.0;
+        return luminance < 0.48 ? Color.FromRgb(255, 255, 255) : Color.FromRgb(25, 38, 48);
+    }
+
+    private void AddLabel(string value, double centerX, double y, double size, bool bold, Color? textColor = null)
     {
         var label = new TextBlock
         {
             Text = value,
-            Foreground = new SolidColorBrush(Color.FromRgb(28, 48, 59)),
+            Foreground = new SolidColorBrush(textColor ?? Color.FromRgb(28, 48, 59)),
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.White, BlurRadius = 2, ShadowDepth = 0, Opacity = 0.7 },
             FontSize = size,
             FontWeight = bold ? FontWeights.Bold : FontWeights.Normal,
             IsHitTestVisible = false
@@ -340,6 +352,7 @@ public partial class MainWindow : Window
     {
         bool hasSelection = selected >= 0 && selected < nations.Count;
         DevelopmentPanel.IsEnabled = hasSelection && selected == player;
+        AttackButton.IsEnabled = hasSelection && selected != player && player >= 0 && player < nations.Count;
         if (!hasSelection)
         {
             CountryTitle.Text = "Государство не выбрано";
@@ -367,8 +380,8 @@ public partial class MainWindow : Window
             $"ИИ: {country.Ai} ур. · Техника: {country.Tanks}";
         TurnLabel.Text = $"Год {year} · Месяц {month}";
         SelectedInfo.Text = selected == player
-            ? "Ты управляешь этой страной. Остальные государства развиваются самостоятельно."
-            : $"Это независимая страна. Сейчас ты только наблюдаешь за ней. Управление и строительство доступны только для твоей страны: {nations[player].Name}.";
+            ? $"Ты управляешь этой страной. Армия: {country.Troops:N0} · Техника: {country.Tanks}. Остальные государства развиваются самостоятельно."
+            : $"Независимая страна. Армия: {country.Troops:N0} · Техника: {country.Tanks}. Можно объявить войну, но управлять её строительством нельзя.";
     }
 
     private void Log(string message)
@@ -426,6 +439,48 @@ public partial class MainWindow : Window
         DrawMap();
     }
 
+    private void Attack_Click(object sender, RoutedEventArgs args)
+    {
+        if (player < 0 || player >= nations.Count || selected < 0 ||
+            selected >= nations.Count || selected == player)
+            return;
+
+        Nation attacker = nations[player];
+        Nation defender = nations[selected];
+        if (attacker.Troops < 10)
+        {
+            Log("Для начала наступления нужно не менее 10 военных подразделений.");
+            return;
+        }
+
+        // Abstract turn-based battle: no real-world tactics or weapon detail.
+        int attackPower = attacker.Troops + attacker.Tanks * 12 + attacker.Ai * 3 + random.Next(0, 25);
+        int defensePower = defender.Troops + defender.Tanks * 14 + defender.Ai * 4 + random.Next(0, 25);
+        attacker.AtWar = defender.AtWar = true;
+        attacker.Troops = Math.Max(0, attacker.Troops - Math.Max(3, defensePower / 18));
+        defender.Troops = Math.Max(0, defender.Troops - Math.Max(3, attackPower / 16));
+
+        if (attackPower > defensePower && defender.Troops == 0)
+        {
+            long capturedFunds = defender.Wealth / 10;
+            attacker.Wealth = GameRules.AddClamped(attacker.Wealth, capturedFunds, GameRules.MaxMoney);
+            defender.Wealth -= capturedFunds;
+            Log($"Победа в конфликте с {defender.Name}. Противник отступил; часть ресурсов перешла победителю.");
+            defender.AtWar = false;
+        }
+        else if (attackPower > defensePower)
+        {
+            Log($"Наступление против {defender.Name} успешно, но конфликт продолжается.");
+        }
+        else
+        {
+            Log($"Оборона {defender.Name} устояла. Армия понесла потери.");
+        }
+
+        UpdateUi();
+        DrawMap();
+    }
+
     private void Tick()
     {
         if (paused || player < 0 || player >= nations.Count) return;
@@ -438,6 +493,9 @@ public partial class MainWindow : Window
         foreach (Nation country in nations)
         {
             country.Wealth = GameRules.AddClamped(country.Wealth, country.Income, GameRules.MaxMoney);
+            // Autonomous countries recruit gradually from their economic base.
+            if (country.Troops < 500 && country.Wealth > 500)
+                country.Troops = GameRules.IncrementClamped(country.Troops);
             if (country.Population < GameRules.MaxPopulation)
             {
                 double grown = country.Population * 1.0015;

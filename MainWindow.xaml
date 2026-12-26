@@ -79,6 +79,8 @@
                                Foreground="#F1F6F8"/>
                     <TextBlock Text="Глобальная стратегия · нативная версия Windows"
                                Foreground="#9FB4C0" FontSize="11"/>
+                    <TextBlock x:Name="VersionLabel" Text="Версия 0.3.48"
+                               Foreground="#79D9BC" FontSize="10" FontWeight="SemiBold"/>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -138,6 +140,8 @@
                                    FontWeight="Bold" FontSize="11"/>
                         <TextBlock x:Name="SelectedInfo" Text="Выбери государство на карте."
                                    TextWrapping="Wrap" Margin="0,6,0,0" FontSize="11"/>
+                        <Button x:Name="AttackButton" Content="Начать войну" Click="Attack_Click"
+                                IsEnabled="False" Background="#713D45" Margin="3,9,3,0"/>
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="3" Background="#1A2B3A" CornerRadius="8" Padding="9">
