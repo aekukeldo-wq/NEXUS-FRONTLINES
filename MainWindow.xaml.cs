@@ -32,6 +32,8 @@ public sealed class Nation
     public int OccupierIndex { get; set; } = -1;
     public int WarCooldownMonths { get; set; }
     public int RebellionCooldownMonths { get; set; }
+    public int OverlordIndex { get; set; } = -1;
+    public int[] BorderTanks { get; set; } = new int[8];
 
     public long Income
     {
@@ -113,6 +115,53 @@ public partial class MainWindow : Window
     };
 
     private bool lightTheme;
+
+    private static bool AreNeighbors(int a, int b) =>
+        a >= 0 && a < 8 && b >= 0 && b < 8 && a != b &&
+        Math.Abs(a % 4 - b % 4) + Math.Abs(a / 4 - b / 4) == 1;
+
+    private bool IsPlayerControlled(int index) =>
+        index == player || (index >= 0 && index < nations.Count && nations[index].OverlordIndex == player);
+
+    private void RefreshBorderControls()
+    {
+        if (selected < 0 || selected >= nations.Count) return;
+        Nation current = nations[selected];
+        BorderTargetCombo.ItemsSource = Enumerable.Range(0, nations.Count)
+            .Where(i => AreNeighbors(selected, i))
+            .Select(i => new { Index = i, Label = nations[i].Name + " · " + current.BorderTanks[i] })
+            .ToList();
+        BorderTargetCombo.DisplayMemberPath = "Label";
+        BorderTargetCombo.SelectedValuePath = "Index";
+        BorderTargetCombo.SelectedValue = null;
+        BorderTargetCombo.IsEnabled = IsPlayerControlled(selected) && current.Tanks > 0;
+        BorderTankCountText.Text = "0";
+        DeployTanksButton.IsEnabled = BorderTargetCombo.IsEnabled;
+    }
+
+    private void DeployTanks_Click(object sender, RoutedEventArgs args)
+    {
+        if (selected < 0 || selected >= nations.Count || !IsPlayerControlled(selected) ||
+            BorderTargetCombo.SelectedValue is not int target || !AreNeighbors(selected, target)) return;
+        if (!int.TryParse(BorderTankCountText.Text, out int requested) || requested < 0)
+        {
+            Log("Укажи неотрицательное количество техники.");
+            return;
+        }
+        Nation country = nations[selected];
+        int free = Math.Max(0, country.Tanks - country.BorderTanks.Sum());
+        int delta = requested - country.BorderTanks[target];
+        if (delta > free)
+        {
+            Log($"Свободно техники для распределения: {free}.");
+            return;
+        }
+        country.BorderTanks[target] = requested;
+        Log($"На границе с {nations[target].Name} назначено {requested} единиц техники.");
+        RefreshBorderControls();
+        UpdateUi();
+        DrawMap();
+    }
 
     private void ThemeToggle_Click(object sender, RoutedEventArgs args)
     {
@@ -251,8 +300,7 @@ public partial class MainWindow : Window
             Color textColor = GetReadableTextColor(nations[i].Color);
             AddLabel(nations[i].Tag, centerX, centerY - 17, 15, true, textColor);
             AddLabel(Short(nations[i].Population), centerX, centerY + 5, 11, false, textColor);
-            // Place infrastructure in a spread-out cluster rather than stacking it on the label.
-            DrawInfrastructure(nations[i], centerX - mapWidth * .055, centerY + mapHeight * .12, mapWidth, mapHeight);
+            DrawInfrastructure(i, nations[i], points, mapWidth, mapHeight);
 
             if (i == player)
             {
@@ -274,7 +322,7 @@ public partial class MainWindow : Window
     {
         if (nation.OccupationPercent <= 0 || nation.OccupierIndex < 0 ||
             nation.OccupierIndex >= nations.Count || nation.OccupierIndex == regionIndex) return;
-        double share = Math.Clamp(nation.OccupationPercent, 0, 0.9);
+        double share = Math.Clamp(nation.OccupationPercent, 0, 1.0);
         Point tl = points[0], tr = points[1], br = points[2], bl = points[3];
         Point st = new(tr.X - (tr.X - tl.X) * share, tr.Y - (tr.Y - tl.Y) * share);
         Point sb = new(br.X - (br.X - bl.X) * share, br.Y - (br.Y - bl.Y) * share);
@@ -286,82 +334,82 @@ public partial class MainWindow : Window
         });
     }
 
-    private void DrawInfrastructure(Nation nation, double x, double y, double mapWidth, double mapHeight)
+    private void DrawInfrastructure(int regionIndex, Nation nation, Point[] points, double mapWidth, double mapHeight)
     {
-        // Roads are shown as visible routes across the territory.
-        int roadLines = Math.Min(nation.Roads, 5);
-        for (int i = 0; i < roadLines; i++)
-        {
-            double offset = (i - (roadLines - 1) / 2.0) * 5;
-            var road = new Line
-            {
-                X1 = x - 18, Y1 = y + 34 + offset,
-                X2 = x + 18, Y2 = y + 34 + offset,
-                Stroke = new SolidColorBrush(Color.FromRgb(105, 92, 75)),
-                StrokeThickness = 2.5,
-                IsHitTestVisible = false
-            };
-            MapCanvas.Children.Add(road);
-        }
-        if (nation.Roads > roadLines)
-            AddLabel("Д+" + (nation.Roads - roadLines), x + 26, y + 28, 8, true);
+        double left = points.Min(p => p.X), right = points.Max(p => p.X);
+        double top = points.Min(p => p.Y), bottom = points.Max(p => p.Y);
+        double w = right - left, h = bottom - top;
 
-        // A separate little building is drawn for each school (up to a readable cap).
-        int visibleSchools = Math.Min(nation.Schools, 4);
-        for (int i = 0; i < visibleSchools; i++)
+        for (int i = 0; i < Math.Min(nation.Roads, 5); i++)
         {
-            double sx = x - 24 + i * 16;
-            DrawBuilding(sx, y - 2, 10, 9, Color.FromRgb(239, 233, 207), true);
+            double y = top + h * (.25 + i * .12);
+            MapCanvas.Children.Add(new Line { X1 = left + w * .12, Y1 = y,
+                X2 = right - w * .12, Y2 = y + h * .12,
+                Stroke = new SolidColorBrush(Color.FromRgb(105,92,75)), StrokeThickness = 2.5,
+                IsHitTestVisible = false });
         }
-        if (nation.Schools > visibleSchools)
-            AddLabel("Ш+" + (nation.Schools - visibleSchools), x + 29, y - 4, 8, true);
-
-        // Academies and factories have distinct silhouettes and colors.
-        if (nation.Academies > 0)
+        for (int i = 0; i < Math.Min(nation.Academies, 5); i++)
         {
-            DrawBuilding(x - 19, y + 15, 13, 11, Color.FromRgb(106, 157, 196), false);
-            AddLabel("А" + nation.Academies, x - 19, y + 27, 8, true);
+            double ax = left + w * (.14 + (i % 3) * .30), ay = top + h * (.17 + (i / 3) * .13);
+            DrawBuilding(ax, ay, 17, 14, Color.FromRgb(106,157,196), false);
+            AddLabel("А", ax + 8, ay + 15, 7, true);
         }
-        if (nation.Factories > 0)
+        for (int i = 0; i < Math.Min(nation.Factories, 5); i++)
         {
-            DrawBuilding(x + 3, y + 15, 15, 11, Color.FromRgb(184, 116, 75), false);
-            AddLabel("З" + nation.Factories, x + 10, y + 27, 8, true);
+            double fx = left + w * (.15 + (i % 3) * .30), fy = top + h * (.35 + (i / 3) * .13);
+            DrawFactory(fx, fy);
         }
-
-        // AI level is represented by a colored research node.
+        for (int i = 0; i < Math.Min(nation.Schools, 12); i++)
+        {
+            double sx = left + w * (.12 + (i % 4) * .21), sy = top + h * (.55 + (i / 4) * .13);
+            DrawBuilding(sx, sy, 13, 11, Color.FromRgb(239,233,207), true);
+        }
+        if (nation.Schools > 12) AddLabel("Школ: " + nation.Schools, left + w * .5, bottom - 8, 8, true);
+        if (nation.Roads > 5) AddLabel("Дорог: " + nation.Roads, left + w * .5, bottom - 20, 8, true);
+        if (nation.Academies > 5) AddLabel("Академий: " + nation.Academies, left + w * .5, top + h * .12, 8, true);
+        if (nation.Factories > 5) AddLabel("Заводов: " + nation.Factories, left + w * .5, top + h * .30, 8, true);
         if (nation.Ai > 0)
         {
-            var node = new Ellipse
-            {
-                Width = 9, Height = 9,
-                Fill = new SolidColorBrush(Color.FromRgb(91, 205, 190)),
-                Stroke = Brushes.White, StrokeThickness = 1,
-                IsHitTestVisible = false,
-                ToolTip = "Уровень ИИ: " + nation.Ai
-            };
-            Canvas.SetLeft(node, x + 20);
-            Canvas.SetTop(node, y - 18);
-            MapCanvas.Children.Add(node);
-            AddLabel("ИИ " + nation.Ai, x + 24, y - 30, 8, true);
+            var node = new Ellipse { Width = 10, Height = 10, Fill = new SolidColorBrush(Color.FromRgb(91,205,190)),
+                Stroke = Brushes.White, StrokeThickness = 1, IsHitTestVisible = false, ToolTip = "Уровень ИИ: " + nation.Ai };
+            Canvas.SetLeft(node, left + w * .5); Canvas.SetTop(node, top + h * .08); MapCanvas.Children.Add(node);
+            AddLabel("ИИ " + nation.Ai, left + w * .5 + 6, top + h * .06, 8, true);
         }
-
-        // Vehicle count appears as a compact tank symbol.
-        if (nation.Tanks > 0)
+        for (int neighbor = 0; neighbor < nations.Count; neighbor++)
         {
-            var tank = new Rectangle
-            {
-                Width = 15, Height = 7,
-                RadiusX = 2, RadiusY = 2,
-                Fill = new SolidColorBrush(Color.FromRgb(74, 103, 75)),
-                Stroke = Brushes.WhiteSmoke, StrokeThickness = 1,
-                IsHitTestVisible = false,
-                ToolTip = "Техника: " + nation.Tanks
-            };
-            Canvas.SetLeft(tank, x - 7);
-            Canvas.SetTop(tank, y + 43);
-            MapCanvas.Children.Add(tank);
-            AddLabel("×" + nation.Tanks, x + 15, y + 39, 8, true);
+            if (!AreNeighbors(regionIndex, neighbor)) continue;
+            int deployed = nation.BorderTanks[neighbor];
+            if (deployed <= 0) continue;
+            double tx, ty;
+            int dx = neighbor % 4 - regionIndex % 4, dy = neighbor / 4 - regionIndex / 4;
+            if (dx < 0) { tx = left + 4; ty = top + h * .5; }
+            else if (dx > 0) { tx = right - 22; ty = top + h * .5; }
+            else if (dy < 0) { tx = left + w * .5; ty = top + 4; }
+            else { tx = left + w * .5; ty = bottom - 18; }
+            DrawTank(tx, ty, deployed);
         }
+    }
+
+    private void DrawFactory(double x, double y)
+    {
+        DrawBuilding(x, y, 19, 15, Color.FromRgb(184,116,75), false);
+        var chimney = new Rectangle { Width = 4, Height = 10, Fill = Brushes.DimGray, IsHitTestVisible = false };
+        Canvas.SetLeft(chimney, x + 12); Canvas.SetTop(chimney, y - 8); MapCanvas.Children.Add(chimney);
+    }
+
+    private void DrawTank(double x, double y, int count)
+    {
+        var track = new Rectangle { Width = 20, Height = 8, RadiusX = 3, RadiusY = 3,
+            Fill = new SolidColorBrush(Color.FromRgb(57,75,58)), Stroke = Brushes.WhiteSmoke,
+            StrokeThickness = 1, IsHitTestVisible = false, ToolTip = "Назначено на границу: " + count };
+        var body = new Rectangle { Width = 13, Height = 6, RadiusX = 2, RadiusY = 2,
+            Fill = new SolidColorBrush(Color.FromRgb(103,132,83)), Stroke = Brushes.Black,
+            StrokeThickness = .5, IsHitTestVisible = false };
+        var barrel = new Line { X1 = x + 10, Y1 = y + 3, X2 = x + 19, Y2 = y + 3,
+            Stroke = Brushes.Black, StrokeThickness = 2, IsHitTestVisible = false };
+        Canvas.SetLeft(track, x); Canvas.SetTop(track, y + 4); Canvas.SetLeft(body, x + 3); Canvas.SetTop(body, y + 1);
+        MapCanvas.Children.Add(track); MapCanvas.Children.Add(body); MapCanvas.Children.Add(barrel);
+        AddLabel(count.ToString(), x + 10, y + 13, 8, true);
     }
 
     private void DrawBuilding(double x, double y, double width, double height, Color color, bool school)
@@ -434,9 +482,11 @@ public partial class MainWindow : Window
     private void UpdateUi()
     {
         bool hasSelection = selected >= 0 && selected < nations.Count;
-        DevelopmentPanel.IsEnabled = hasSelection && selected == player;
+        DevelopmentPanel.IsEnabled = hasSelection && IsPlayerControlled(selected);
         if (hasSelection) RefreshUpgradePanel(nations[selected]);
-        AttackButton.IsEnabled = hasSelection && selected != player && player >= 0 && player < nations.Count;
+        if (hasSelection) RefreshBorderControls();
+        AttackButton.IsEnabled = hasSelection && selected != player && !IsPlayerControlled(selected) &&
+            player >= 0 && player < nations.Count && AreNeighbors(player, selected);
         if (!hasSelection)
         {
             CountryTitle.Text = "Государство не выбрано";
@@ -451,7 +501,9 @@ public partial class MainWindow : Window
         Nation country = nations[selected];
         CountryTitle.Text = selected == player
             ? country.Name + " · ТВОЯ СТРАНА"
-            : country.Name + " · ПРОСМОТР";
+            : country.OverlordIndex == player
+                ? country.Name + " · ТВОЯ АВТОНОМНАЯ ТЕРРИТОРИЯ"
+                : country.Name + " · ПРОСМОТР";
         MoneyText.Text = Cash(country.Wealth);
         PopulationText.Text = Short(country.Population);
         CodersText.Text = Short(country.Coders);
@@ -462,13 +514,17 @@ public partial class MainWindow : Window
             $"Школы: {country.Schools} · Дороги: {country.Roads}\n" +
             $"Академии: {country.Academies} · Заводы: {country.Factories}\n" +
             $"ИИ: {country.Ai} ур. · Техника: {country.Tanks}\n" +
-            (country.OccupationPercent > 0 && country.OccupierIndex >= 0
-                ? $"Оккупировано: {country.OccupationPercent:P0} · {nations[country.OccupierIndex].Name}"
-                : "Территория: независимая");
+            (country.OverlordIndex == player
+                ? $"Подчинённая территория: {nations[player].Name} · объединено 100%"
+                : country.OccupationPercent > 0 && country.OccupierIndex >= 0
+                    ? $"Оккупировано: {country.OccupationPercent:P0} · {nations[country.OccupierIndex].Name}"
+                    : "Территория: независимая");
         TurnLabel.Text = $"Год {year} · Месяц {month}";
         SelectedInfo.Text = selected == player
             ? $"Ты управляешь этой страной. Армия: {country.Troops:N0} · Техника: {country.Tanks}. Остальные государства развиваются самостоятельно."
-            : $"Независимая страна. Армия: {country.Troops:N0} · Техника: {country.Tanks}. Оккупировано: {country.OccupationPercent:P0}. Можно продолжить наступление.";
+            : country.OverlordIndex == player
+                ? "Твоя подчинённая территория. Можно строить за её местную казну; отдельную войну отсюда объявить нельзя."
+                : $"Независимая страна. Армия: {country.Troops:N0} · Техника на твоей границе: {country.BorderTanks[player]}. Оккупировано: {country.OccupationPercent:P0}. Можно продолжить наступление.";
     }
 
     private void Log(string message)
@@ -480,11 +536,11 @@ public partial class MainWindow : Window
 
     private void Build_Click(object sender, RoutedEventArgs args)
     {
-        if (player < 0 || player >= nations.Count || selected != player ||
-            sender is not Button button || button.Tag is not string key)
+        if (player < 0 || player >= nations.Count || selected < 0 || selected >= nations.Count ||
+            !IsPlayerControlled(selected) || sender is not Button button || button.Tag is not string key)
             return;
 
-        Nation country = nations[player];
+        Nation country = nations[selected];
         int level = GetUpgradeLevel(country, key);
         long cost = GameRules.GetUpgradeCost(key, level);
         if (cost == 0) return;
@@ -530,6 +586,16 @@ public partial class MainWindow : Window
 
         Nation attacker = nations[player];
         Nation defender = nations[selected];
+        if (IsPlayerControlled(selected))
+        {
+            Log($"{defender.Name} уже находится под твоим управлением.");
+            return;
+        }
+        if (!AreNeighbors(player, selected))
+        {
+            Log("В этой версии можно наступать только на соседнее государство.");
+            return;
+        }
         if (attacker.WarCooldownMonths > 0)
         {
             Log($"Армия восстанавливается. Следующее наступление через {attacker.WarCooldownMonths} мес.");
@@ -542,9 +608,9 @@ public partial class MainWindow : Window
         }
 
         // Turn-based fictional strategy calculation. A victory captures a share of territory.
-        int attackPower = attacker.Troops * 2 + attacker.Tanks * 34 + attacker.Ai * 20 +
+        int attackPower = attacker.Troops * 2 + attacker.BorderTanks[selected] * 34 + attacker.Ai * 20 +
             attacker.Factories * 15 + attacker.Academies * 8 + attacker.Education * 2 + random.Next(0, 100);
-        int defensePower = defender.Troops * 2 + defender.Tanks * 40 + defender.Ai * 24 +
+        int defensePower = defender.Troops * 2 + defender.BorderTanks[player] * 40 + defender.Ai * 24 +
             defender.Factories * 20 + defender.Academies * 10 + defender.Education * 2 +
             250 + random.Next(0, 180);
 
@@ -552,6 +618,8 @@ public partial class MainWindow : Window
         attacker.Troops = Math.Max(0, attacker.Troops - Math.Max(8, defensePower / 55));
         defender.Troops = Math.Max(0, defender.Troops - Math.Max(8, attackPower / 60));
         attacker.WarCooldownMonths = 2;
+        attacker.Life = Math.Max(10, attacker.Life - 1);
+        defender.Life = Math.Max(10, defender.Life - 2);
 
         if (attackPower > defensePower)
         {
@@ -575,14 +643,13 @@ public partial class MainWindow : Window
             if (defender.OccupationPercent >= 0.999)
             {
                 defender.OccupationPercent = 1;
-                attacker.Wealth = GameRules.AddClamped(attacker.Wealth, defender.Wealth, GameRules.MaxMoney);
-                attacker.Population = GameRules.AddClamped(attacker.Population, defender.Population, GameRules.MaxPopulation);
-                attacker.Coders = GameRules.AddClamped(attacker.Coders, defender.Coders, GameRules.MaxCoders);
-                defender.Wealth = 0;
-                defender.Population = 0;
-                defender.Coders = 0;
+                defender.OverlordIndex = player;
                 defender.AtWar = false;
-                Log($"{defender.Name} полностью присоединена к {attacker.Name}. Все оставшиеся ресурсы интегрированы.");
+                attacker.AtWar = false;
+                long tribute = defender.Wealth / 4;
+                attacker.Wealth = GameRules.AddClamped(attacker.Wealth, tribute, GameRules.MaxMoney);
+                defender.Wealth -= tribute;
+                Log($"{defender.Name} полностью подчинена {attacker.Name}. Территория перешла под общее управление; местные жители и казна сохранены, 25% казны передано сюзерену.");
             }
         }
         else
@@ -607,6 +674,22 @@ public partial class MainWindow : Window
         {
             if (country.WarCooldownMonths > 0) country.WarCooldownMonths--;
             if (country.RebellionCooldownMonths > 0) country.RebellionCooldownMonths--;
+            if (country.AtWar)
+            {
+                country.Life = Math.Max(10, country.Life - 1);
+                if (month % 3 == 0) country.Education = Math.Max(5, country.Education - 1);
+            }
+            else if (country.OverlordIndex == player)
+            {
+                int care = country.Schools + country.Roads + country.Academies * 2 + country.Factories;
+                if (country.Income > 0 && care > 0)
+                    country.Life = Math.Min(100, country.Life + Math.Max(1, care / 12));
+                if (country.Life >= 65 && country.Education < 100 && month % 2 == 0)
+                    country.Education = Math.Min(100, country.Education + 1);
+            }
+            else if (!country.AtWar && country.Life < 100 && month % 4 == 0)
+                country.Life = Math.Min(100, country.Life + 1);
+
             country.Wealth = GameRules.AddClamped(country.Wealth, country.Income, GameRules.MaxMoney);
             // Autonomous countries recruit gradually from their economic base.
             if (country.Troops < 500 && country.Wealth > 500)
@@ -621,11 +704,13 @@ public partial class MainWindow : Window
                 ? GameRules.MaxCoders : Math.Max(0, (long)specialistGrowth);
             country.Coders = GameRules.AddClamped(country.Coders, addedSpecialists, GameRules.MaxCoders);
 
-            // Occupied populations may rebel when living standards and autonomy are low.
-            if (country.OccupationPercent >= 0.20 && country.OccupierIndex >= 0 &&
+            // Rebellions are possible only during unmanaged occupation, never in an integrated puppet territory.
+            if (country.OverlordIndex < 0 && country.OccupationPercent >= 0.20 && country.OccupierIndex >= 0 &&
                 country.OccupierIndex < nations.Count && country.RebellionCooldownMonths == 0)
             {
-                double unrest = Math.Clamp(country.OccupationPercent * 0.75 + (100 - country.Life) / 220.0, 0, 0.85);
+                double care = Math.Clamp((country.Schools * 0.012 + country.Roads * 0.008 +
+                    country.Academies * 0.018 + country.Factories * 0.008) * Math.Max(0.25, country.Life / 100.0), 0, 0.85);
+                double unrest = Math.Clamp(country.OccupationPercent * 0.55 + (100 - country.Life) / 180.0 - care, 0, 0.85);
                 if (random.NextDouble() < unrest * 0.10)
                 {
                     double liberated = Math.Min(0.18, country.OccupationPercent);
@@ -763,6 +848,8 @@ public partial class MainWindow : Window
         public int OccupierIndex { get; set; } = -1;
         public int WarCooldownMonths { get; set; }
         public int RebellionCooldownMonths { get; set; }
+        public int OverlordIndex { get; set; } = -1;
+        public int[] BorderTanks { get; set; } = new int[8];
     }
 
     private static readonly JsonSerializerOptions BackupJsonOptions = new() { WriteIndented = true };
@@ -799,7 +886,8 @@ public partial class MainWindow : Window
                 Schools = n.Schools, Roads = n.Roads, Academies = n.Academies,
                 Factories = n.Factories, Tanks = n.Tanks, Troops = n.Troops, AtWar = n.AtWar,
                 OccupationPercent = n.OccupationPercent, OccupierIndex = n.OccupierIndex,
-                WarCooldownMonths = n.WarCooldownMonths, RebellionCooldownMonths = n.RebellionCooldownMonths
+                WarCooldownMonths = n.WarCooldownMonths, RebellionCooldownMonths = n.RebellionCooldownMonths,
+                OverlordIndex = n.OverlordIndex, BorderTanks = n.BorderTanks.ToArray()
             }).ToList(),
             Events = EventList.Items.Cast<object>().Select(item => item.ToString() ?? "").ToList()
         };
@@ -861,6 +949,11 @@ public partial class MainWindow : Window
                 nation.OccupierIndex = saved.OccupierIndex >= 0 && saved.OccupierIndex < nations.Count ? saved.OccupierIndex : -1;
                 nation.WarCooldownMonths = Math.Clamp(saved.WarCooldownMonths, 0, 120);
                 nation.RebellionCooldownMonths = Math.Clamp(saved.RebellionCooldownMonths, 0, 120);
+                nation.OverlordIndex = saved.OverlordIndex >= 0 && saved.OverlordIndex < nations.Count &&
+                    saved.OverlordIndex != nations.IndexOf(nation) ? saved.OverlordIndex : -1;
+                nation.BorderTanks = (saved.BorderTanks ?? Array.Empty<int>()).Take(8)
+                    .Select(v => Math.Clamp(v, 0, 1_000_000))
+                    .Concat(Enumerable.Repeat(0, 8)).Take(8).ToArray();
             }
             player = backup.Player;
             selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;

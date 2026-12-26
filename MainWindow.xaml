@@ -170,6 +170,17 @@
                                    TextWrapping="Wrap" Margin="0,7,0,0" FontSize="12"/>
                         <Button x:Name="AttackButton" Content="Начать войну" Click="Attack_Click"
                                 IsEnabled="False" Background="{DynamicResource Theme.DangerButton}" Margin="3,9,3,0"/>
+                        <TextBlock Text="РАСПРЕДЕЛЕНИЕ ТЕХНИКИ ПО ГРАНИЦАМ" Foreground="{DynamicResource Theme.Accent}"
+                                   FontWeight="Bold" FontSize="10" Margin="3,10,0,3"/>
+                        <ComboBox x:Name="BorderTargetCombo" MinHeight="30" Margin="3" IsEnabled="False"/>
+                        <DockPanel Margin="3">
+                            <TextBox x:Name="BorderTankCountText" Text="0" Width="70" MinHeight="30"
+                                     VerticalContentAlignment="Center" Margin="0,0,5,0"/>
+                            <Button x:Name="DeployTanksButton" Content="Разместить технику" Click="DeployTanks_Click"
+                                    IsEnabled="False" MinHeight="30" Padding="5,4"/>
+                        </DockPanel>
+                        <TextBlock Text="Назначенная на границу техника усиливает армию на этом направлении."
+                                   Foreground="{DynamicResource Theme.MutedText}" FontSize="10" TextWrapping="Wrap" Margin="4,2,4,0"/>
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="3" Background="{DynamicResource Theme.CardBackground}" CornerRadius="8" Padding="9">
