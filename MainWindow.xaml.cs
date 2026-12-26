@@ -155,6 +155,21 @@ public partial class MainWindow : Window
     private const int MaxRegionsCount = 1200;
     private const double MinLongitude = -13, MaxLongitude = 45, MinLatitude = 34, MaxLatitude = 73;
 
+    // Lightweight phase timings are emitted only in Debug builds so profiling does
+    // not add measurable work or log noise to ordinary release sessions.
+    [System.Diagnostics.Conditional("DEBUG")]
+    private static void TracePerformance(string phase, long elapsedTicks, int itemCount = 0)
+    {
+        double milliseconds = elapsedTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        System.Diagnostics.Debug.WriteLine(
+            $"[NEXUS PERF] {phase}: {milliseconds:F2} ms; items={itemCount}");
+    }
+
+    private static long StartPerformanceTimer() => System.Diagnostics.Stopwatch.GetTimestamp();
+
+    private static void FinishPerformanceTimer(string phase, long startedAt, int itemCount = 0) =>
+        TracePerformance(phase, System.Diagnostics.Stopwatch.GetTimestamp() - startedAt, itemCount);
+
     private readonly List<Nation> nations = new();
     private readonly List<RegionState> regions = new();
     private readonly Dictionary<int, int> regionIndexById = new();
@@ -164,6 +179,7 @@ public partial class MainWindow : Window
     private readonly Random random = new();
     private readonly object autosaveLock = new();
     private long autosaveSequence;
+    private int autosaveWorkerScheduled;
     private bool capitalLayerDirty;
     private int player = -1;
     private int selected = -1;
@@ -181,6 +197,8 @@ public partial class MainWindow : Window
     private readonly List<System.Windows.Shapes.Path> regionPaths = new();
     private readonly List<FrameworkElement?> regionInfraElements = new();
     private readonly Dictionary<int, List<int>> regionNeighbors = new();
+    private readonly Dictionary<(int X, int Y), List<int>> regionHitBuckets = new();
+    private const double RegionHitBucketSize = 0.035;
 
     private Canvas? regionsClipHost;
     private Canvas? infraLayer;
@@ -370,6 +388,7 @@ public partial class MainWindow : Window
 
     private void GenerateRegions()
     {
+        long generationStartedAt = StartPerformanceTimer();
         regions.Clear();
         mapGeometryNeedsRebuild = true;
         if (landPolygons.Count == 0) LoadEuropeLand();
@@ -433,8 +452,14 @@ public partial class MainWindow : Window
         if (regions.Count < 250)
             throw new InvalidOperationException("Недостаточно регионов для карты Европы.");
         RebuildRegionIndexCache();
+        long cellsStartedAt = StartPerformanceTimer();
         BuildRegionCells();
+        FinishPerformanceTimer("BuildRegionCells", cellsStartedAt, regions.Count);
+        long neighborsStartedAt = StartPerformanceTimer();
         BuildRegionNeighborCache();
+        FinishPerformanceTimer("BuildRegionNeighborCache", neighborsStartedAt, regions.Count);
+        BuildRegionHitIndex();
+        FinishPerformanceTimer("GenerateRegions total", generationStartedAt, regions.Count);
         mapGeometryNeedsRebuild = true;
         landGeometry = null;
     }
@@ -501,6 +526,20 @@ public partial class MainWindow : Window
                 (bufferA, bufferB) = (bufferB, bufferA);
             }
             regionCells.Add(bufferA.ToArray());
+        }
+    }
+
+    private void BuildRegionHitIndex()
+    {
+        regionHitBuckets.Clear();
+        for (int i = 0; i < regions.Count; i++)
+        {
+            RegionState region = regions[i];
+            int x = (int)Math.Floor(region.X / RegionHitBucketSize);
+            int y = (int)Math.Floor(region.Y / RegionHitBucketSize);
+            if (!regionHitBuckets.TryGetValue((x, y), out List<int>? bucket))
+                regionHitBuckets[(x, y)] = bucket = new List<int>(8);
+            bucket.Add(i);
         }
     }
 
@@ -775,6 +814,7 @@ public partial class MainWindow : Window
 
     private void DrawMap()
     {
+        long drawStartedAt = StartPerformanceTimer();
         if (MapCanvas.ActualWidth < 10 || MapCanvas.ActualHeight < 10 ||
             nations.Count != 8 || regions.Count < 200 || landPolygons.Count == 0) return;
 
@@ -785,6 +825,7 @@ public partial class MainWindow : Window
         if (!mapGeometryNeedsRebuild && !sizeChanged)
         {
             ApplyIncrementalMapUpdates();
+            FinishPerformanceTimer("DrawMap incremental", drawStartedAt, dirtyRegionOwners.Count + dirtyRegionInfra.Count);
             return;
         }
 
@@ -957,6 +998,7 @@ public partial class MainWindow : Window
         MapCanvas.Children.Add(selectedRegionPath);
         MapCanvas.Children.Add(capitalsLayer);
         RebuildCapitalLayer();
+        FinishPerformanceTimer("DrawMap full rebuild", drawStartedAt, regions.Count);
     }
 
     private void RebuildCapitalLayer()
@@ -1062,15 +1104,44 @@ public partial class MainWindow : Window
 
         int hit = -1;
         double bestDistSq = double.MaxValue;
-        for (int i = 0; i < regions.Count; i++)
+        int bucketX = (int)Math.Floor(normX / RegionHitBucketSize);
+        int bucketY = (int)Math.Floor(normY / RegionHitBucketSize);
+        // Nearby bucket search avoids scanning every province for ordinary map clicks.
+        // Fall back to the full scan only for sparse/off-map edge buckets.
+        for (int radius = 1; radius <= 3 && hit < 0; radius++)
         {
-            double dx = regions[i].X - normX;
-            double dy = regions[i].Y - normY;
-            double dSq = dx * dx + dy * dy;
-            if (dSq < bestDistSq)
+            for (int by = bucketY - radius; by <= bucketY + radius; by++)
+            for (int bx = bucketX - radius; bx <= bucketX + radius; bx++)
             {
-                bestDistSq = dSq;
-                hit = i;
+                if (radius > 1 && bx > bucketX - radius && bx < bucketX + radius &&
+                    by > bucketY - radius && by < bucketY + radius)
+                    continue;
+                if (!regionHitBuckets.TryGetValue((bx, by), out List<int>? candidates)) continue;
+                foreach (int i in candidates)
+                {
+                    double dx = regions[i].X - normX;
+                    double dy = regions[i].Y - normY;
+                    double dSq = dx * dx + dy * dy;
+                    if (dSq < bestDistSq)
+                    {
+                        bestDistSq = dSq;
+                        hit = i;
+                    }
+                }
+            }
+        }
+        if (hit < 0)
+        {
+            for (int i = 0; i < regions.Count; i++)
+            {
+                double dx = regions[i].X - normX;
+                double dy = regions[i].Y - normY;
+                double dSq = dx * dx + dy * dy;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    hit = i;
+                }
             }
         }
         if (hit < 0) return;
@@ -1467,6 +1538,7 @@ public partial class MainWindow : Window
 
     private void Tick()
     {
+        long tickStartedAt = StartPerformanceTimer();
         if (paused || player < 0 || player >= nations.Count) return;
         if (++month > 12)
         {
@@ -1564,10 +1636,16 @@ public partial class MainWindow : Window
             }
         }
 
-        if (month % 4 == 0) RunRegionalAiTurn();
+        if (month % 4 == 0)
+        {
+            long aiStartedAt = StartPerformanceTimer();
+            RunRegionalAiTurn();
+            FinishPerformanceTimer("RunRegionalAiTurn", aiStartedAt, regions.Count);
+        }
         UpdateUi();
         ApplyIncrementalMapUpdates();
         if (month % 4 == 0) SaveAutosave();
+        FinishPerformanceTimer("Tick total", tickStartedAt, regions.Count);
     }
 
     private void RunRegionalAiTurn()
@@ -1827,10 +1905,38 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
     private void SaveAutosave()
     {
         if (restoringAutosave || player < 0 || player >= nations.Count) return;
+        long snapshotStartedAt = StartPerformanceTimer();
         BackupData snapshot = CreateBackupSnapshot();
+        FinishPerformanceTimer("CreateBackupSnapshot", snapshotStartedAt, regions.Count);
         string path = AutosavePath;
         long sequence = Interlocked.Increment(ref autosaveSequence);
-        _ = Task.Run(() => WriteAutosaveFile(path, snapshot, sequence));
+        // Coalesce bursts: a single worker serializes the newest available snapshot.
+        // The snapshot is immutable to the worker after capture on the UI thread.
+        if (Interlocked.CompareExchange(ref autosaveWorkerScheduled, 1, 0) != 0)
+            return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                long pendingSequence = sequence;
+                BackupData pendingSnapshot = snapshot;
+                while (true)
+                {
+                    WriteAutosaveFile(path, pendingSnapshot, pendingSequence);
+                    long latestSequence = Volatile.Read(ref autosaveSequence);
+                    if (latestSequence == pendingSequence) break;
+
+                    // A newer snapshot was requested while writing. Return to the UI
+                    // dispatcher to capture a fresh consistent model snapshot.
+                    Dispatcher.BeginInvoke(new Action(SaveAutosave), DispatcherPriority.Background);
+                    break;
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref autosaveWorkerScheduled, 0);
+            }
+        });
     }
 
     private void SaveAutosaveSync()
@@ -1853,7 +1959,10 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
                 if (string.IsNullOrEmpty(directory)) return;
                 Directory.CreateDirectory(directory);
                 temporary = path + "." + sequence.ToString(CultureInfo.InvariantCulture) + ".tmp";
-                File.WriteAllText(temporary, JsonSerializer.Serialize(snapshot, AutosaveJsonOptions));
+                long serializeStartedAt = StartPerformanceTimer();
+                string json = JsonSerializer.Serialize(snapshot, AutosaveJsonOptions);
+                FinishPerformanceTimer("Autosave serialize", serializeStartedAt, snapshot.Regions.Count);
+                File.WriteAllText(temporary, json);
                 if (sequence != Volatile.Read(ref autosaveSequence)) return;
                 File.Move(temporary, path, true);
                 temporary = null;
@@ -1989,6 +2098,7 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
                 RebuildRegionIndexCache();
                 BuildRegionCells();
                 BuildRegionNeighborCache();
+                BuildRegionHitIndex();
             }
             else
             {
