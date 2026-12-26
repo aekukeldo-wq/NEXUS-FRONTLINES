@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -31,11 +34,15 @@ public sealed class Nation
         get
         {
             long income = 100;
-            income = AddBounded(income, (long)Roads * 25);
-            income = AddBounded(income, (long)Factories * 55);
-            income = AddBounded(income, (long)Academies * 30);
-            income = AddBounded(income, (long)Ai * 12);
-            return income;
+            income = AddBounded(income, (long)Schools * 15);
+            income = AddBounded(income, (long)Roads * 35);
+            income = AddBounded(income, (long)Factories * 90);
+            income = AddBounded(income, (long)Academies * 55);
+            income = AddBounded(income, (long)Ai * 35);
+            long upkeep = (long)Schools * 8 + (long)Roads * 10 +
+                          (long)Academies * 20 + (long)Factories * 35 +
+                          (long)Ai * 20 + (long)Tanks * 8;
+            return Math.Max(0, income - upkeep);
         }
     }
 
@@ -58,6 +65,24 @@ internal static class GameRules
 
     public static int IncrementClamped(int value) =>
         value == int.MaxValue ? value : value + 1;
+
+    public static long GetUpgradeCost(string key, int currentLevel)
+    {
+        long baseCost = key switch
+        {
+            "school" => 300, "road" => 250, "academy" => 500,
+            "factory" => 650, "ai" => 450, "tank" => 400, _ => 0
+        };
+        double growth = key switch
+        {
+            "school" => 1.15, "road" => 1.14, "academy" => 1.17,
+            "factory" => 1.18, "ai" => 1.25, "tank" => 1.16, _ => 1.0
+        };
+        if (baseCost == 0) return 0;
+        double scaled = baseCost * Math.Pow(growth, Math.Max(0, currentLevel));
+        return !double.IsFinite(scaled) || scaled >= MaxMoney
+            ? MaxMoney : Math.Max(baseCost, (long)Math.Ceiling(scaled));
+    }
 }
 
 public partial class MainWindow : Window
@@ -97,6 +122,8 @@ public partial class MainWindow : Window
         Closed += (_, _) => timer.Stop();
         VersionLabel.Text = "Версия " + (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0");
         CreateInitialNations();
+        foreach (Button button in DevelopmentPanel.Children.OfType<Button>())
+            button.ToolTip = UpgradeDescription(button.Tag?.ToString() ?? "", nations[0]);
     }
 
     private void CreateInitialNations()
@@ -352,6 +379,7 @@ public partial class MainWindow : Window
     {
         bool hasSelection = selected >= 0 && selected < nations.Count;
         DevelopmentPanel.IsEnabled = hasSelection && selected == player;
+        if (hasSelection) RefreshUpgradePanel(nations[selected]);
         AttackButton.IsEnabled = hasSelection && selected != player && player >= 0 && player < nations.Count;
         if (!hasSelection)
         {
@@ -398,11 +426,8 @@ public partial class MainWindow : Window
             return;
 
         Nation country = nations[player];
-        int cost = key switch
-        {
-            "school" => 300, "road" => 250, "academy" => 500,
-            "factory" => 650, "ai" => 450, "tank" => 400, _ => 0
-        };
+        int level = GetUpgradeLevel(country, key);
+        long cost = GameRules.GetUpgradeCost(key, level);
         if (cost == 0) return;
 
         if (key == "tank" && country.Factories == 0)
@@ -434,7 +459,7 @@ public partial class MainWindow : Window
             case "tank": country.Tanks = GameRules.IncrementClamped(country.Tanks); break;
         }
 
-        Log($"Страна «{country.Name}»: завершено улучшение «{key}».");
+        Log($"Страна «{country.Name}»: улучшение «{UpgradeName(key)}» куплено за {Cash(cost)}. Новый уровень: {GetUpgradeLevel(country, key)}.");
         UpdateUi();
         DrawMap();
     }
@@ -501,7 +526,7 @@ public partial class MainWindow : Window
                 double grown = country.Population * 1.0015;
                 country.Population = (long)Math.Min(GameRules.MaxPopulation, Math.Ceiling(grown));
             }
-            double specialistGrowth = country.Population * (country.Education / 100.0) * .00008 * country.Ai;
+            double specialistGrowth = country.Population * (country.Education / 100.0) * .00008 * Math.Sqrt(Math.Max(0, country.Ai));
             long addedSpecialists = specialistGrowth >= GameRules.MaxCoders
                 ? GameRules.MaxCoders : Math.Max(0, (long)specialistGrowth);
             country.Coders = GameRules.AddClamped(country.Coders, addedSpecialists, GameRules.MaxCoders);
@@ -515,6 +540,197 @@ public partial class MainWindow : Window
         }
         UpdateUi();
         DrawMap();
+    }
+
+    private static int GetUpgradeLevel(Nation country, string key) => key switch
+    {
+        "school" => country.Schools, "road" => country.Roads,
+        "academy" => country.Academies, "factory" => country.Factories,
+        "ai" => country.Ai, "tank" => country.Tanks, _ => 0
+    };
+
+    private static string UpgradeName(string key) => key switch
+    {
+        "school" => "Школа", "road" => "Дороги", "academy" => "Академия",
+        "factory" => "Завод", "ai" => "ИИ", "tank" => "Техника", _ => key
+    };
+
+    private static string UpgradeEffect(Nation country, string key)
+    {
+        int next = GetUpgradeLevel(country, key);
+        return key switch
+        {
+            "school" => $"Образование +{Math.Min(2, 100 - country.Education)} п.п.; доход +15 ₡/мес.; содержание −8 ₡/мес.",
+            "road" => "Доход +35 ₡/мес.; содержание −10 ₡/мес.",
+            "academy" => "Специалисты +1 500; образование +3 п.п.; доход +55 ₡/мес.; содержание −20 ₡/мес.",
+            "factory" => "Доход +90 ₡/мес.; содержание −35 ₡/мес.; открывает производство техники.",
+            "ai" => "ИИ +1 уровень; доход +35 ₡/мес.; содержание −20 ₡/мес.; рост специалистов ускоряется с убывающей отдачей.",
+            "tank" => "Техника +1; содержание −8 ₡/мес.; повышает силу армии.",
+            _ => "Нет описания."
+        };
+    }
+
+    private static string UpgradeDescription(string key, Nation country)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return "";
+        int level = GetUpgradeLevel(country, key);
+        long cost = GameRules.GetUpgradeCost(key, level);
+        return $"{UpgradeName(key)} · уровень {level} → {level + 1}\nЦена: {Cash(cost)} кредитов\nЭффект: {UpgradeEffect(country, key)}";
+    }
+
+    private void RefreshUpgradePanel(Nation country)
+    {
+        string[] keys = { "school", "road", "academy", "factory", "ai", "tank" };
+        foreach (Button button in DevelopmentPanel.Children.OfType<Button>())
+        {
+            string key = button.Tag?.ToString() ?? "";
+            int level = GetUpgradeLevel(country, key);
+            long cost = GameRules.GetUpgradeCost(key, level);
+            button.Content = $"{UpgradeName(key)} · {Cash(cost)}";
+            button.ToolTip = UpgradeDescription(key, country);
+        }
+        BuildDetailsText.Text = string.Join("\n", keys.Select(key =>
+            $"{UpgradeName(key)} ур. {GetUpgradeLevel(country, key)} → {GetUpgradeLevel(country, key) + 1}: {Cash(GameRules.GetUpgradeCost(key, GetUpgradeLevel(country, key)))} · {UpgradeEffect(country, key)}"));
+    }
+
+    private sealed class BackupData
+    {
+        public int FormatVersion { get; set; } = 1;
+        public int Player { get; set; }
+        public int Selected { get; set; }
+        public int Month { get; set; }
+        public int Year { get; set; }
+        public bool Paused { get; set; }
+        public List<NationBackup> Nations { get; set; } = new();
+        public List<string> Events { get; set; } = new();
+    }
+
+    private sealed class NationBackup
+    {
+        public string Name { get; set; } = "";
+        public long Population { get; set; }
+        public long Coders { get; set; }
+        public int Education { get; set; }
+        public int Life { get; set; }
+        public long Wealth { get; set; }
+        public int Ai { get; set; }
+        public int Schools { get; set; }
+        public int Roads { get; set; }
+        public int Academies { get; set; }
+        public int Factories { get; set; }
+        public int Tanks { get; set; }
+        public int Troops { get; set; }
+        public bool AtWar { get; set; }
+    }
+
+    private static readonly JsonSerializerOptions BackupJsonOptions = new() { WriteIndented = true };
+
+    private void SaveBackup_Click(object sender, RoutedEventArgs args)
+    {
+        if (player < 0 || player >= nations.Count)
+        {
+            MessageBox.Show(this, "Сначала начни кампанию.", "NEXUS: FRONTLINES",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups");
+        Directory.CreateDirectory(folder);
+        var dialog = new SaveFileDialog
+        {
+            Title = "Сохранить резервную копию кампании",
+            InitialDirectory = folder,
+            FileName = $"NEXUS-backup-{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.json",
+            DefaultExt = ".json",
+            Filter = "Резервная копия NEXUS (*.json)|*.json"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        var backup = new BackupData
+        {
+            Player = player, Selected = selected, Month = month, Year = year,
+            Paused = paused,
+            Nations = nations.Select(n => new NationBackup
+            {
+                Name = n.Name, Population = n.Population, Coders = n.Coders,
+                Education = n.Education, Life = n.Life, Wealth = n.Wealth, Ai = n.Ai,
+                Schools = n.Schools, Roads = n.Roads, Academies = n.Academies,
+                Factories = n.Factories, Tanks = n.Tanks, Troops = n.Troops, AtWar = n.AtWar
+            }).ToList(),
+            Events = EventList.Items.Cast<object>().Select(item => item.ToString() ?? "").ToList()
+        };
+        try
+        {
+            File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(backup, BackupJsonOptions));
+            Log("Резервная копия сохранена: " + Path.GetFileName(dialog.FileName));
+            MessageBox.Show(this, "Кампания сохранена. Файл находится на этом компьютере; после обновления выбери «Загрузить бэкап».",
+                "Резервная копия создана", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Не удалось сохранить бэкап:\n" + ex.Message,
+                "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void LoadBackup_Click(object sender, RoutedEventArgs args)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Загрузить резервную копию кампании",
+            InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups"),
+            DefaultExt = ".json",
+            Filter = "Резервная копия NEXUS (*.json)|*.json"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            BackupData? backup = JsonSerializer.Deserialize<BackupData>(File.ReadAllText(dialog.FileName));
+            if (backup is null || backup.FormatVersion != 1 || backup.Nations.Count != 8 ||
+                backup.Player < 0 || backup.Player >= backup.Nations.Count ||
+                backup.Nations.Select(n => n.Name).Distinct(StringComparer.Ordinal).Count() != 8)
+                throw new InvalidDataException("Файл не является поддерживаемой резервной копией NEXUS.");
+
+            CreateInitialNations();
+            foreach (NationBackup saved in backup.Nations)
+            {
+                Nation? nation = nations.FirstOrDefault(n => n.Name == saved.Name);
+                if (nation is null) throw new InvalidDataException("В резервной копии найдено неизвестное государство.");
+                nation.Population = Math.Clamp(saved.Population, 0, GameRules.MaxPopulation);
+                nation.Coders = Math.Clamp(saved.Coders, 0, GameRules.MaxCoders);
+                nation.Education = Math.Clamp(saved.Education, 0, 100);
+                nation.Life = Math.Clamp(saved.Life, 0, 100);
+                nation.Wealth = Math.Clamp(saved.Wealth, 0, GameRules.MaxMoney);
+                nation.Ai = Math.Clamp(saved.Ai, 0, 100_000);
+                nation.Schools = Math.Clamp(saved.Schools, 0, 100_000);
+                nation.Roads = Math.Clamp(saved.Roads, 0, 100_000);
+                nation.Academies = Math.Clamp(saved.Academies, 0, 100_000);
+                nation.Factories = Math.Clamp(saved.Factories, 0, 100_000);
+                nation.Tanks = Math.Clamp(saved.Tanks, 0, 100_000);
+                nation.Troops = Math.Clamp(saved.Troops, 0, 1_000_000);
+                nation.AtWar = saved.AtWar;
+            }
+            player = backup.Player;
+            selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;
+            month = Math.Clamp(backup.Month, 1, 12);
+            year = Math.Clamp(backup.Year, 1, int.MaxValue);
+            paused = true;
+            timer.Stop();
+            EventList.Items.Clear();
+            foreach (string entry in backup.Events.Take(25)) EventList.Items.Add(entry);
+            Log("Кампания восстановлена из резервной копии.");
+            PauseButton.Content = "Продолжить";
+            UpdateUi();
+            DrawMap();
+            MessageBox.Show(this, "Кампания успешно восстановлена. Нажми «Продолжить», чтобы возобновить симуляцию.",
+                "Бэкап загружен", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Не удалось загрузить бэкап:\n" + ex.Message,
+                "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void Pause_Click(object sender, RoutedEventArgs args)

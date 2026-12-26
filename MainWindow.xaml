@@ -77,7 +77,7 @@
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="NEXUS: FRONTLINES" FontSize="19" FontWeight="Bold"
                                Foreground="#F1F6F8"/>
-                    <TextBlock Text="Глобальная стратегия · нативная версия Windows"
+                    <TextBlock Text="Глобальная стратегия · нативная версия Windows · экономика в кредитах (₡)"
                                Foreground="#9FB4C0" FontSize="11"/>
                     <TextBlock x:Name="VersionLabel" Text="Версия 0.3.48"
                                Foreground="#79D9BC" FontSize="10" FontWeight="SemiBold"/>
@@ -129,6 +129,8 @@
                             <Button Content="Улучшить ИИ · ₡450" Tag="ai" Click="Build_Click"/>
                             <Button Content="Техника · ₡400" Tag="tank" Click="Build_Click"/>
                         </UniformGrid>
+                        <TextBlock x:Name="BuildDetailsText" Foreground="#C5D5DC"
+                                   TextWrapping="Wrap" Margin="4,5,4,0" FontSize="10"/>
                         <TextBlock x:Name="BuildingsText" Foreground="#A9BBC7"
                                    TextWrapping="Wrap" Margin="4,5,4,0" FontSize="11"/>
                     </StackPanel>
@@ -161,6 +163,12 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
                         <StackPanel Grid.Row="2">
+                            <UniformGrid Columns="2">
+                                <Button Content="Сохранить бэкап" Click="SaveBackup_Click"
+                                        Background="#28614F" ToolTip="Создать файл сохранения на компьютере"/>
+                                <Button Content="Загрузить бэкап" Click="LoadBackup_Click"
+                                        Background="#36566D" ToolTip="Восстановить кампанию из файла"/>
+                            </UniformGrid>
                             <Button x:Name="PauseButton" Content="Пауза" Click="Pause_Click"/>
                             <Button Content="Новая игра / сменить страну" Click="NewGame_Click"/>
                         </StackPanel>
