@@ -49,7 +49,6 @@
             <Setter Property="Foreground" Value="{DynamicResource Theme.Accent}"/>
             <Setter Property="FontSize" Value="10"/>
             <Setter Property="FontWeight" Value="Bold"/>
-            <Setter Property="CharacterSpacing" Value="110"/>
             <Setter Property="Margin" Value="2,0,0,9"/>
         </Style>
         <Style x:Key="MetricLabel" TargetType="TextBlock">
