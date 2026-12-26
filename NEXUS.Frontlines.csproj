@@ -20,6 +20,7 @@
     <DebugSymbols>true</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets/factory-approved.png" />
     <EmbeddedResource Include="Data/europe-land.json" LogicalName="NexusFrontlines.europe-land.json" />
     <Compile Remove="tests/**/*.cs" />
     <InternalsVisibleTo Include="NEXUS.Frontlines.Tests" />

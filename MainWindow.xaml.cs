@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -1348,119 +1349,38 @@ public partial class MainWindow : Window
         });
     }
 
-    private void AddFactoryTo(Canvas container, double x, double y, double scale)
+    private static readonly BitmapImage FactorySprite = LoadFactorySprite();
+
+    private static BitmapImage LoadFactorySprite()
     {
-        double s = scale;
-        Brush outline = roofFillBrush;
-        Brush wall = factoryFillBrush;
-
-        // Compact sawtooth-roof factory silhouette; the three striped stacks
-        // distinguish it clearly from the small house-shaped generic building.
-        var body = new Polygon
-        {
-            Points = new PointCollection
-            {
-                new Point(x, y + 9 * s),
-                new Point(x + 9 * s, y + 5 * s),
-                new Point(x + 9 * s, y + 9 * s),
-                new Point(x + 18 * s, y + 5 * s),
-                new Point(x + 18 * s, y + 9 * s),
-                new Point(x + 28 * s, y + 5 * s),
-                new Point(x + 28 * s, y + 20 * s),
-                new Point(x, y + 20 * s)
-            },
-            Fill = wall, Stroke = outline, StrokeThickness = 1.0 * s,
-            StrokeLineJoin = PenLineJoin.Round, IsHitTestVisible = false
-        };
-        container.Children.Add(body);
-
-        var roofEdge = new Polyline
-        {
-            Points = new PointCollection
-            {
-                new Point(x, y + 9 * s),
-                new Point(x + 9 * s, y + 5 * s),
-                new Point(x + 9 * s, y + 9 * s),
-                new Point(x + 18 * s, y + 5 * s),
-                new Point(x + 18 * s, y + 9 * s),
-                new Point(x + 28 * s, y + 5 * s)
-            },
-            Stroke = new SolidColorBrush(Color.FromRgb(155, 164, 170)),
-            StrokeThickness = 1.8 * s, StrokeLineJoin = PenLineJoin.Round,
-            IsHitTestVisible = false
-        };
-        container.Children.Add(roofEdge);
-
-        foreach (double wx in new[] { 3.0, 7.0, 19.0, 23.0 })
-        {
-            var window = new Rectangle
-            {
-                Width = 2.5 * s, Height = 3.5 * s,
-                Fill = schoolWindowBrush, Stroke = outline,
-                StrokeThickness = 0.55 * s, IsHitTestVisible = false
-            };
-            Canvas.SetLeft(window, x + wx * s);
-            Canvas.SetTop(window, y + 13 * s);
-            container.Children.Add(window);
-        }
-
-        AddFactoryStack(container, x + 5.5 * s, y + 1.0 * s, 4.0 * s, 7.0 * s, s);
-        AddFactoryStack(container, x + 13.5 * s, y - 2.0 * s, 4.5 * s, 10.0 * s, s);
-        AddFactoryStack(container, x + 22.0 * s, y + 1.0 * s, 4.0 * s, 7.0 * s, s);
-
-        foreach (Point puff in new[]
-        {
-            new Point(x + 7.5 * s, y - 1.5 * s),
-            new Point(x + 15.7 * s, y - 5.0 * s),
-            new Point(x + 24.0 * s, y - 1.5 * s)
-        })
-        {
-            var smoke = new Ellipse
-            {
-                Width = 3.0 * s, Height = 1.8 * s,
-                Fill = new SolidColorBrush(Color.FromArgb(210, 190, 196, 198)),
-                IsHitTestVisible = false
-            };
-            Canvas.SetLeft(smoke, puff.X - 1.5 * s);
-            Canvas.SetTop(smoke, puff.Y - 0.9 * s);
-            container.Children.Add(smoke);
-        }
+        var bitmap = new BitmapImage();
+        bitmap.BeginInit();
+        bitmap.UriSource = new Uri("pack://application:,,,/Assets/factory-approved.png", UriKind.Absolute);
+        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+        bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+        bitmap.EndInit();
+        bitmap.Freeze();
+        return bitmap;
     }
 
-    private void AddFactoryStack(Canvas container, double x, double y, double width, double height, double scale)
+    private void AddFactoryTo(Canvas container, double x, double y, double scale)
     {
-        var stack = new Polygon
+        // Use the exact approved artwork as a transparent sprite instead of
+        // approximating it with a different hand-drawn factory silhouette.
+        const double width = 54.0;
+        const double height = 66.0;
+        var sprite = new Image
         {
-            Points = new PointCollection
-            {
-                new Point(x + 0.5 * scale, y + height),
-                new Point(x + 1.0 * scale, y),
-                new Point(x + width - 1.0 * scale, y),
-                new Point(x + width - 0.5 * scale, y + height)
-            },
-            Fill = new SolidColorBrush(Color.FromRgb(205, 67, 48)),
-            Stroke = roofFillBrush, StrokeThickness = 0.75 * scale,
+            Source = FactorySprite,
+            Width = width * scale,
+            Height = height * scale,
+            Stretch = System.Windows.Media.Stretch.Uniform,
+            SnapsToDevicePixels = true,
             IsHitTestVisible = false
         };
-        container.Children.Add(stack);
-
-        var band = new Rectangle
-        {
-            Width = width - 1.2 * scale, Height = 1.5 * scale,
-            Fill = Brushes.WhiteSmoke, IsHitTestVisible = false
-        };
-        Canvas.SetLeft(band, x + 0.6 * scale);
-        Canvas.SetTop(band, y + height * 0.43);
-        container.Children.Add(band);
-
-        var rim = new Rectangle
-        {
-            Width = width + 1.0 * scale, Height = 1.2 * scale,
-            Fill = roofFillBrush, IsHitTestVisible = false
-        };
-        Canvas.SetLeft(rim, x - 0.5 * scale);
-        Canvas.SetTop(rim, y - 0.6 * scale);
-        container.Children.Add(rim);
+        Canvas.SetLeft(sprite, x);
+        Canvas.SetTop(sprite, y - 33.0 * scale);
+        container.Children.Add(sprite);
     }
 
     private void AddBuildingTo(Canvas container, double x, double y, double width, double height, Brush fill)
