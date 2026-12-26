@@ -123,7 +123,7 @@ public partial class MainWindow : Window
             {
                 Name = parts[0],
                 Tag = parts[1],
-                Color = (Color)ColorConverter.ConvertFromString(parts[2]),
+                Color = ColorConverter.ConvertFromString(parts[2]) is Color parsedColor ? parsedColor : Colors.Gray,
                 Population = long.Parse(parts[3], CultureInfo.InvariantCulture),
                 Education = int.Parse(parts[4], CultureInfo.InvariantCulture),
                 Life = int.Parse(parts[5], CultureInfo.InvariantCulture),
