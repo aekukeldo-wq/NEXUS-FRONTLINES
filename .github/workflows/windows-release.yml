@@ -44,7 +44,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "NuGet vulnerability audit failed." }
 
       - name: Publish self-contained native WPF EXE
-        run: dotnet publish NEXUS.Frontlines.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:ContinuousIntegrationBuild=true -o publish
+        shell: pwsh
+        run: |
+          $version = "0.3.${{ github.run_number }}"
+          dotnet publish NEXUS.Frontlines.csproj -c Release -r win-x64 --self-contained true -p:Version=$version -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:ContinuousIntegrationBuild=true -o publish
+          if ($LASTEXITCODE -ne 0) { throw "Application publish failed." }
 
       - name: Verify executable and calculate SHA-256
         shell: pwsh
@@ -61,11 +65,12 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
+          $version = "0.3.${{ github.run_number }}"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "Inno Setup compiler was not found." }
-          & $iscc installer.iss
+          & $iscc "/DAppVersion=$version" installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
-          $installer = Get-Item "dist/NEXUS-FRONTLINES-0.3.1-setup-x64.exe"
+          $installer = Get-Item "dist/NEXUS-FRONTLINES-$version-setup-x64.exe"
           if ($installer.Length -lt 10000000) { throw "Installer is missing or unexpectedly small." }
           Get-FileHash $installer.FullName -Algorithm SHA256 | Format-List
 
@@ -81,4 +86,4 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             publish/NEXUS FRONTLINES.exe
-            dist/NEXUS-FRONTLINES-0.3.1-setup-x64.exe
+            dist/NEXUS-FRONTLINES-0.3.${{ github.run_number }}-setup-x64.exe

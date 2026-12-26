@@ -69,8 +69,6 @@ public partial class MainWindow : Window
     private int year = 1;
     private bool paused = true;
 
-    // Each adjacent pair shares an edge. Regions are deliberately non-overlapping.
-    // The top and bottom rows meet along a gently irregular border.
     private readonly Point[][] regions =
     {
         new[] { new Point(0,0), new Point(.25,0), new Point(.25,.48), new Point(0,.51) },
@@ -103,14 +101,14 @@ public partial class MainWindow : Window
         nations.Clear();
         string[] definitions =
         {
-            "Республика Нексус|NEXUS|#65BDA5|420000|42|54|1200|1|8400",
-            "Грокландия|GROK|#E5A35C|510000|38|49|950|1|6500",
-            "Клодия|CLOD|#A69BDB|680000|61|67|1800|2|15400",
-            "Кимистан|KIMI|#DF8F9D|350000|47|58|800|1|7200",
-            "Опенвиль|OPEN|#83A8D9|760000|72|74|2300|3|22000",
-            "Мистралия|MIST|#C4B879|290000|33|43|550|1|3900",
-            "Синтез|SYNT|#79B4C5|470000|55|62|1250|2|10300",
-            "Нова|NOVA|#B1C98B|390000|45|56|900|1|6800"
+            "ChatGPT|CHATGPT|#E7EEE9|420000|42|54|1200|1|8400",
+            "Grok|GROK|#333B43|510000|38|49|950|1|6500",
+            "Claude|CLAUDE|#D97757|680000|61|67|1800|2|15400",
+            "Gemini|GEMINI|#8C9CF4|350000|47|58|800|1|7200",
+            "DeepSeek|DEEPSEEK|#4AA8E8|760000|72|74|2300|3|22000",
+            "Kimi|KIMI|#536FC7|290000|33|43|550|1|3900",
+            "Copilot|COPILOT|#8D80D8|470000|55|62|1250|2|10300",
+            "Qwen|QWEN|#EAA04B|390000|45|56|900|1|6800"
         };
 
         foreach (string definition in definitions)
@@ -144,15 +142,16 @@ public partial class MainWindow : Window
         double mapWidth = Math.Max(1, width - inset * 2);
         double mapHeight = Math.Max(1, height - inset * 2);
 
-        MapCanvas.Children.Add(new Ellipse
+        var background = new Ellipse
         {
             Width = mapWidth * .98,
             Height = mapHeight * .96,
             Fill = new SolidColorBrush(Color.FromRgb(197, 217, 213)),
             IsHitTestVisible = false
-        });
-        Canvas.SetLeft(MapCanvas.Children[^1], inset + mapWidth * .01);
-        Canvas.SetTop(MapCanvas.Children[^1], inset + mapHeight * .02);
+        };
+        Canvas.SetLeft(background, inset + mapWidth * .01);
+        Canvas.SetTop(background, inset + mapHeight * .02);
+        MapCanvas.Children.Add(background);
 
         for (int i = 0; i < regions.Length; i++)
         {
@@ -180,8 +179,9 @@ public partial class MainWindow : Window
 
             double centerX = points.Average(p => p.X);
             double centerY = points.Average(p => p.Y);
-            AddLabel(nations[i].Tag, centerX, centerY - 11, 17, true);
-            AddLabel(Short(nations[i].Population), centerX, centerY + 13, 11, false);
+            AddLabel(nations[i].Tag, centerX, centerY - 17, 15, true);
+            AddLabel(Short(nations[i].Population), centerX, centerY + 5, 11, false);
+            DrawSchoolMarker(nations[i], centerX + mapWidth * .065, centerY + mapHeight * .12);
 
             if (i == player)
             {
@@ -196,6 +196,45 @@ public partial class MainWindow : Window
                 MapCanvas.Children.Add(marker);
             }
         }
+    }
+
+    private void DrawSchoolMarker(Nation nation, double x, double y)
+    {
+        // A small school building and its count are drawn directly on the country's territory.
+        var roof = new Polygon
+        {
+            Points = new PointCollection
+            {
+                new Point(x - 11, y), new Point(x, y - 9), new Point(x + 11, y)
+            },
+            Fill = new SolidColorBrush(Color.FromRgb(65, 77, 85)),
+            IsHitTestVisible = false
+        };
+        MapCanvas.Children.Add(roof);
+
+        var building = new Rectangle
+        {
+            Width = 18, Height = 12,
+            Fill = new SolidColorBrush(Color.FromRgb(247, 241, 218)),
+            Stroke = new SolidColorBrush(Color.FromRgb(65, 77, 85)),
+            StrokeThickness = 1,
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(building, x - 9);
+        Canvas.SetTop(building, y);
+        MapCanvas.Children.Add(building);
+
+        var door = new Rectangle
+        {
+            Width = 4, Height = 7,
+            Fill = new SolidColorBrush(Color.FromRgb(65, 77, 85)),
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(door, x - 2);
+        Canvas.SetTop(door, y + 5);
+        MapCanvas.Children.Add(door);
+
+        AddLabel("ШК " + nation.Schools, x, y + 14, 9, true);
     }
 
     private void AddLabel(string value, double centerX, double y, double size, bool bold)
@@ -364,7 +403,7 @@ public partial class MainWindow : Window
         var panel = new StackPanel { Margin = new Thickness(18) };
         panel.Children.Add(new TextBlock
         {
-            Text = "Выбери государство", FontSize = 22,
+            Text = "Выбери стартовую нейросеть", FontSize = 22,
             FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 12)
         });
         var chooser = new ComboBox
@@ -375,7 +414,7 @@ public partial class MainWindow : Window
         panel.Children.Add(chooser);
         panel.Children.Add(new TextBlock
         {
-            Text = "Выбери стартовую страну. Во время игры можно переключать управление на любое государство прямо на карте.",
+            Text = "Выбери стартовую нейросеть. Во время игры можно переключать управление на любую страну прямо на карте.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 20),
             Foreground = Brushes.LightGray
         });
@@ -396,7 +435,7 @@ public partial class MainWindow : Window
             timer.Start();
             dialog.DialogResult = true;
             dialog.Close();
-            Log("Ты начал кампанию со страной «" + nations[player].Name + "».");
+            Log("Ты начал кампанию за «" + nations[player].Name + "».");
             PauseButton.Content = "Пауза";
             UpdateUi();
             DrawMap();

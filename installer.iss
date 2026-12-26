@@ -1,5 +1,7 @@
 #define AppName "NEXUS: FRONTLINES"
-#define AppVersion "0.3.1"
+#ifndef AppVersion
+  #define AppVersion "0.3.0"
+#endif
 #define ShortcutName "NEXUS FRONTLINES"
 
 [Setup]
