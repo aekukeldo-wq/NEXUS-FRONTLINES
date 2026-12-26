@@ -1175,7 +1175,7 @@ public partial class MainWindow : Window
         if (region.Academies > 0)
             AddBuildingTo(container, center.X + 2 * scale, center.Y - 8 * scale, 10 * scale, 8 * scale, academyFillBrush);
         if (region.Factories > 0)
-            AddFactoryTo(container, center.X - 5 * scale, center.Y + 4 * scale);
+            AddFactoryTo(container, center.X - 14 * scale, center.Y - 10 * scale, scale);
         if (region.Roads > 0)
             container.Children.Add(new Line
             {
@@ -1202,122 +1202,191 @@ public partial class MainWindow : Window
         double s = scale;
         Brush outline = roofFillBrush;
         Brush wall = schoolFillBrush;
-        Brush glass = schoolWindowBrush;
 
-        // Two-storey wings and a raised central entrance block make this read
-        // as a school rather than the tiny house silhouette used previously.
-        var leftWing = new Rectangle
+        // A broad, symmetrical school block with a raised central entrance tower.
+        var body = new Rectangle
         {
-            Width = 9 * s, Height = 9 * s, Fill = wall,
+            Width = 30 * s, Height = 10 * s, Fill = wall,
             Stroke = outline, StrokeThickness = 1.0 * s,
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(leftWing, x);
-        Canvas.SetTop(leftWing, y + 5 * s);
-        container.Children.Add(leftWing);
+        Canvas.SetLeft(body, x);
+        Canvas.SetTop(body, y + 6 * s);
+        container.Children.Add(body);
 
-        var rightWing = new Rectangle
+        var tower = new Rectangle
         {
-            Width = 9 * s, Height = 9 * s, Fill = wall,
+            Width = 10 * s, Height = 14 * s, Fill = wall,
             Stroke = outline, StrokeThickness = 1.0 * s,
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(rightWing, x + 15 * s);
-        Canvas.SetTop(rightWing, y + 5 * s);
-        container.Children.Add(rightWing);
+        Canvas.SetLeft(tower, x + 10 * s);
+        Canvas.SetTop(tower, y + 2 * s);
+        container.Children.Add(tower);
 
-        var centerBlock = new Polygon
+        var roof = new Rectangle
         {
-            Points = new PointCollection
-            {
-                new Point(x + 9 * s, y + 5 * s),
-                new Point(x + 9 * s, y + 2 * s),
-                new Point(x + 15 * s, y - 1 * s),
-                new Point(x + 21 * s, y + 2 * s),
-                new Point(x + 21 * s, y + 5 * s)
-            },
-            Fill = wall, Stroke = outline, StrokeThickness = 1.0 * s,
+            Width = 32 * s, Height = 2 * s, Fill = roofFillBrush,
             IsHitTestVisible = false
         };
-        container.Children.Add(centerBlock);
-
-        var roof = new Polygon
-        {
-            Points = new PointCollection
-            {
-                new Point(x - 1 * s, y + 5 * s),
-                new Point(x + 15 * s, y - 1.5 * s),
-                new Point(x + 31 * s, y + 5 * s),
-                new Point(x + 29 * s, y + 6 * s),
-                new Point(x + 15 * s, y + 1 * s),
-                new Point(x + 1 * s, y + 6 * s)
-            },
-            Fill = roofFillBrush, Stroke = outline, StrokeThickness = 1.0 * s,
-            IsHitTestVisible = false
-        };
+        Canvas.SetLeft(roof, x - 1 * s);
+        Canvas.SetTop(roof, y + 5 * s);
         container.Children.Add(roof);
 
-        // Central clock and entrance.
         var clock = new Ellipse
         {
             Width = 4 * s, Height = 4 * s, Fill = Brushes.WhiteSmoke,
-            Stroke = outline, StrokeThickness = 0.8 * s, IsHitTestVisible = false
+            Stroke = outline, StrokeThickness = 0.8 * s,
+            IsHitTestVisible = false
         };
         Canvas.SetLeft(clock, x + 13 * s);
-        Canvas.SetTop(clock, y + 1.3 * s);
+        Canvas.SetTop(clock, y + 2.5 * s);
         container.Children.Add(clock);
-        container.Children.Add(new Line
-        {
-            X1 = x + 15 * s, Y1 = y + 3.2 * s,
-            X2 = x + 15 * s, Y2 = y + 2.1 * s,
-            Stroke = outline, StrokeThickness = 0.65 * s, IsHitTestVisible = false
-        });
-        container.Children.Add(new Line
-        {
-            X1 = x + 15 * s, Y1 = y + 3.2 * s,
-            X2 = x + 16.1 * s, Y2 = y + 3.2 * s,
-            Stroke = outline, StrokeThickness = 0.65 * s, IsHitTestVisible = false
-        });
 
         var door = new Rectangle
         {
-            Width = 3.2 * s, Height = 5 * s, Fill = roofFillBrush,
-            Stroke = outline, StrokeThickness = 0.5 * s, IsHitTestVisible = false
+            Width = 3.5 * s, Height = 5 * s, Fill = roofFillBrush,
+            IsHitTestVisible = false
         };
-        Canvas.SetLeft(door, x + 13.4 * s);
-        Canvas.SetTop(door, y + 9 * s);
+        Canvas.SetLeft(door, x + 13.25 * s);
+        Canvas.SetTop(door, y + 11 * s);
         container.Children.Add(door);
 
-        // Six visible classroom windows, three on each wing.
-        foreach (double wx in new[] { 1.6, 4.4, 7.2, 16.8, 19.6, 22.4 })
+        foreach (double wx in new[] { 2.5, 7.0, 20.5, 25.0 })
         {
             var window = new Rectangle
             {
-                Width = 1.8 * s, Height = 2.5 * s, Fill = glass,
+                Width = 2.8 * s, Height = 3.0 * s, Fill = schoolWindowBrush,
                 Stroke = outline, StrokeThickness = 0.55 * s,
                 IsHitTestVisible = false
             };
             Canvas.SetLeft(window, x + wx * s);
-            Canvas.SetTop(window, y + 7.3 * s);
+            Canvas.SetTop(window, y + 9 * s);
             container.Children.Add(window);
         }
 
         container.Children.Add(new Line
         {
-            X1 = x + 11 * s, Y1 = y + 14.5 * s,
-            X2 = x + 19 * s, Y2 = y + 14.5 * s,
+            X1 = x + 11 * s, Y1 = y + 17 * s,
+            X2 = x + 19 * s, Y2 = y + 17 * s,
             Stroke = outline, StrokeThickness = 1.0 * s,
             IsHitTestVisible = false
         });
     }
 
-    private void AddFactoryTo(Canvas container, double x, double y)
+    private void AddFactoryTo(Canvas container, double x, double y, double scale)
     {
-        AddBuildingTo(container, x, y, 10, 8, factoryFillBrush);
-        var chimney = new Rectangle { Width = 2.5, Height = 5.5, Fill = Brushes.DimGray, IsHitTestVisible = false };
-        Canvas.SetLeft(chimney, x + 6.5);
-        Canvas.SetTop(chimney, y - 4);
-        container.Children.Add(chimney);
+        double s = scale;
+        Brush outline = roofFillBrush;
+        Brush wall = factoryFillBrush;
+
+        // Compact sawtooth-roof factory silhouette; the three striped stacks
+        // distinguish it clearly from the small house-shaped generic building.
+        var body = new Polygon
+        {
+            Points = new PointCollection
+            {
+                new Point(x, y + 9 * s),
+                new Point(x + 9 * s, y + 5 * s),
+                new Point(x + 9 * s, y + 9 * s),
+                new Point(x + 18 * s, y + 5 * s),
+                new Point(x + 18 * s, y + 9 * s),
+                new Point(x + 28 * s, y + 5 * s),
+                new Point(x + 28 * s, y + 20 * s),
+                new Point(x, y + 20 * s)
+            },
+            Fill = wall, Stroke = outline, StrokeThickness = 1.0 * s,
+            StrokeLineJoin = PenLineJoin.Round, IsHitTestVisible = false
+        };
+        container.Children.Add(body);
+
+        var roofEdge = new Polyline
+        {
+            Points = new PointCollection
+            {
+                new Point(x, y + 9 * s),
+                new Point(x + 9 * s, y + 5 * s),
+                new Point(x + 9 * s, y + 9 * s),
+                new Point(x + 18 * s, y + 5 * s),
+                new Point(x + 18 * s, y + 9 * s),
+                new Point(x + 28 * s, y + 5 * s)
+            },
+            Stroke = new SolidColorBrush(Color.FromRgb(155, 164, 170)),
+            StrokeThickness = 1.8 * s, StrokeLineJoin = PenLineJoin.Round,
+            IsHitTestVisible = false
+        };
+        container.Children.Add(roofEdge);
+
+        foreach (double wx in new[] { 3.0, 7.0, 19.0, 23.0 })
+        {
+            var window = new Rectangle
+            {
+                Width = 2.5 * s, Height = 3.5 * s,
+                Fill = schoolWindowBrush, Stroke = outline,
+                StrokeThickness = 0.55 * s, IsHitTestVisible = false
+            };
+            Canvas.SetLeft(window, x + wx * s);
+            Canvas.SetTop(window, y + 13 * s);
+            container.Children.Add(window);
+        }
+
+        AddFactoryStack(container, x + 5.5 * s, y + 1.0 * s, 4.0 * s, 7.0 * s, s);
+        AddFactoryStack(container, x + 13.5 * s, y - 2.0 * s, 4.5 * s, 10.0 * s, s);
+        AddFactoryStack(container, x + 22.0 * s, y + 1.0 * s, 4.0 * s, 7.0 * s, s);
+
+        foreach (Point puff in new[]
+        {
+            new Point(x + 7.5 * s, y - 1.5 * s),
+            new Point(x + 15.7 * s, y - 5.0 * s),
+            new Point(x + 24.0 * s, y - 1.5 * s)
+        })
+        {
+            var smoke = new Ellipse
+            {
+                Width = 3.0 * s, Height = 1.8 * s,
+                Fill = new SolidColorBrush(Color.FromArgb(210, 190, 196, 198)),
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(smoke, puff.X - 1.5 * s);
+            Canvas.SetTop(smoke, puff.Y - 0.9 * s);
+            container.Children.Add(smoke);
+        }
+    }
+
+    private void AddFactoryStack(Canvas container, double x, double y, double width, double height, double scale)
+    {
+        var stack = new Polygon
+        {
+            Points = new PointCollection
+            {
+                new Point(x + 0.5 * scale, y + height),
+                new Point(x + 1.0 * scale, y),
+                new Point(x + width - 1.0 * scale, y),
+                new Point(x + width - 0.5 * scale, y + height)
+            },
+            Fill = new SolidColorBrush(Color.FromRgb(205, 67, 48)),
+            Stroke = roofFillBrush, StrokeThickness = 0.75 * scale,
+            IsHitTestVisible = false
+        };
+        container.Children.Add(stack);
+
+        var band = new Rectangle
+        {
+            Width = width - 1.2 * scale, Height = 1.5 * scale,
+            Fill = Brushes.WhiteSmoke, IsHitTestVisible = false
+        };
+        Canvas.SetLeft(band, x + 0.6 * scale);
+        Canvas.SetTop(band, y + height * 0.43);
+        container.Children.Add(band);
+
+        var rim = new Rectangle
+        {
+            Width = width + 1.0 * scale, Height = 1.2 * scale,
+            Fill = roofFillBrush, IsHitTestVisible = false
+        };
+        Canvas.SetLeft(rim, x - 0.5 * scale);
+        Canvas.SetTop(rim, y - 0.6 * scale);
+        container.Children.Add(rim);
     }
 
     private void AddBuildingTo(Canvas container, double x, double y, double width, double height, Brush fill)
