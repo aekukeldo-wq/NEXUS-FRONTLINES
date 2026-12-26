@@ -32,9 +32,6 @@ public sealed class Nation
     public int OccupierIndex { get; set; } = -1;
     public int WarCooldownMonths { get; set; }
     public int RebellionCooldownMonths { get; set; }
-    public int OccupierIndex { get; set; } = -1;
-    public int WarCooldownMonths { get; set; }
-    public int RebellionCooldownMonths { get; set; }
 
     public long Income
     {
@@ -430,7 +427,10 @@ public partial class MainWindow : Window
         BuildingsText.Text =
             $"Школы: {country.Schools} · Дороги: {country.Roads}\n" +
             $"Академии: {country.Academies} · Заводы: {country.Factories}\n" +
-            $"ИИ: {country.Ai} ур. · Техника: {country.Tanks}";
+            $"ИИ: {country.Ai} ур. · Техника: {country.Tanks}\n" +
+            (country.OccupationPercent > 0 && country.OccupierIndex >= 0
+                ? $"Оккупировано: {country.OccupationPercent:P0} · {nations[country.OccupierIndex].Name}"
+                : "Территория: независимая");
         TurnLabel.Text = $"Год {year} · Месяц {month}";
         SelectedInfo.Text = selected == player
             ? $"Ты управляешь этой страной. Армия: {country.Troops:N0} · Техника: {country.Tanks}. Остальные государства развиваются самостоятельно."
@@ -808,6 +808,9 @@ public partial class MainWindow : Window
                 backup.Nations.Select(n => n.Name).Distinct(StringComparer.Ordinal).Count() != 8)
                 throw new InvalidDataException("Файл не является поддерживаемой резервной копией NEXUS.");
 
+            if (backup.Nations.Any(n => string.IsNullOrWhiteSpace(n.Name) || n.Population < 0 || n.Coders < 0 || n.Wealth < 0))
+                throw new InvalidDataException("В резервной копии обнаружены некорректные значения.");
+
             CreateInitialNations();
             foreach (NationBackup saved in backup.Nations)
             {
@@ -886,7 +889,7 @@ public partial class MainWindow : Window
         panel.Children.Add(chooser);
         panel.Children.Add(new TextBlock
         {
-            Text = "Выбери стартовую нейросеть. Во время игры можно переключать управление на любую страну прямо на карте.",
+            Text = "Выбери стартовую нейросеть. Другие страны можно изучать и атаковать, но управлять можно только выбранной страной.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 20),
             Foreground = Brushes.LightGray
         });

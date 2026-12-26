@@ -66,10 +66,10 @@
     </Window.Resources>
     <Grid Margin="12">
         <Grid.RowDefinitions>
-            <RowDefinition Height="64"/>
+            <RowDefinition Height="88"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
-        <Border Background="#172635" CornerRadius="9" Padding="16" Margin="0,0,0,10">
+        <Border Background="#172635" CornerRadius="9" Padding="10,7" Margin="0,0,0,10">
             <DockPanel LastChildFill="True">
                 <TextBlock x:Name="TurnLabel" DockPanel.Dock="Right" Text="Выбор государства"
                            VerticalAlignment="Center" FontSize="14" Foreground="#79D9BC"
@@ -77,7 +77,7 @@
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="NEXUS: FRONTLINES" FontSize="19" FontWeight="Bold"
                                Foreground="#F1F6F8"/>
-                    <TextBlock Text="Глобальная стратегия · нативная версия Windows"
+                    <TextBlock Text="Глобальная стратегия · нативная версия Windows · казна в долларах ($)"
                                Foreground="#9FB4C0" FontSize="11"/>
                     <TextBlock x:Name="VersionLabel" Text="Версия 0.3.48"
                                Foreground="#79D9BC" FontSize="10" FontWeight="SemiBold"/>
@@ -122,13 +122,15 @@
                         <TextBlock Text="РАЗВИТИЕ ВЫБРАННОЙ СТРАНЫ" Foreground="#79D9BC"
                                    FontWeight="Bold" FontSize="11" Margin="3,0,0,4"/>
                         <UniformGrid x:Name="DevelopmentPanel" Columns="2">
-                            <Button Content="Школа · ₡300" Tag="school" Click="Build_Click"/>
-                            <Button Content="Дороги · ₡250" Tag="road" Click="Build_Click"/>
-                            <Button Content="Академия · ₡500" Tag="academy" Click="Build_Click"/>
-                            <Button Content="Завод · ₡650" Tag="factory" Click="Build_Click"/>
-                            <Button Content="Улучшить ИИ · ₡450" Tag="ai" Click="Build_Click"/>
-                            <Button Content="Техника · ₡400" Tag="tank" Click="Build_Click"/>
+                            <Button Content="Школа · $300" Tag="school" Click="Build_Click"/>
+                            <Button Content="Дороги · $250" Tag="road" Click="Build_Click"/>
+                            <Button Content="Академия · $500" Tag="academy" Click="Build_Click"/>
+                            <Button Content="Завод · $650" Tag="factory" Click="Build_Click"/>
+                            <Button Content="Улучшить ИИ · $450" Tag="ai" Click="Build_Click"/>
+                            <Button Content="Техника · $400" Tag="tank" Click="Build_Click"/>
                         </UniformGrid>
+                        <TextBlock x:Name="BuildDetailsText" Foreground="#C5D5DC"
+                                   TextWrapping="Wrap" Margin="4,5,4,0" FontSize="10"/>
                         <TextBlock x:Name="BuildingsText" Foreground="#A9BBC7"
                                    TextWrapping="Wrap" Margin="4,5,4,0" FontSize="11"/>
                     </StackPanel>
@@ -161,6 +163,12 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
                         <StackPanel Grid.Row="2">
+                            <UniformGrid Columns="2">
+                                <Button Content="Сохранить бэкап" Click="SaveBackup_Click"
+                                        Background="#28614F" ToolTip="Сохранить кампанию в файл на этом компьютере"/>
+                                <Button Content="Загрузить бэкап" Click="LoadBackup_Click"
+                                        Background="#36566D" ToolTip="Восстановить кампанию из файла"/>
+                            </UniformGrid>
                             <Button x:Name="PauseButton" Content="Пауза" Click="Pause_Click"/>
                             <Button Content="Новая игра / сменить страну" Click="NewGame_Click"/>
                         </StackPanel>

@@ -12,4 +12,8 @@ AssertEqual(1_000L, GameRules.AddClamped(1_000, 1, 1_000), "already at maximum")
 AssertEqual(0L, GameRules.AddClamped(10, -20, 1_000), "lower clamp");
 AssertEqual(int.MaxValue, GameRules.IncrementClamped(int.MaxValue), "increment saturation");
 AssertEqual(2, GameRules.IncrementClamped(1), "normal increment");
+AssertEqual(300L, GameRules.GetUpgradeCost("school", 0), "school initial cost");
+AssertEqual(345L, GameRules.GetUpgradeCost("school", 1), "school next-level cost");
+AssertEqual(0L, GameRules.GetUpgradeCost("unknown", 0), "unknown upgrade key");
+AssertEqual(GameRules.MaxMoney, GameRules.GetUpgradeCost("ai", 100_000), "upgrade cost upper bound");
 Console.WriteLine("All game-rule tests passed.");
