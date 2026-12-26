@@ -1357,7 +1357,7 @@ public partial class MainWindow : Window
         {
             // Resolve the compiled WPF Resource from the application assembly.
             // Use a stream and OnLoad so the file is detached before the stream closes.
-            var resource = Application.GetResourceStream(new Uri("/Assets/factory-approved.png", UriKind.Relative));
+            var resource = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/factory-approved.png", UriKind.Absolute));
             if (resource?.Stream is null)
                 return null;
 
