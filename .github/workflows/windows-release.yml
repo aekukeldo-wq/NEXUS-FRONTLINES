@@ -1,44 +1,47 @@
-name: Windows EXE build and release
+name: Native Windows build and release
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: windows-release-${{ github.ref }}
+  group: native-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          node-version: 22
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-      - name: Verify package metadata
-        run: node -e "const p=require('./package.json'); if(!p.main || !p.build) process.exit(1); console.log(p.name, p.version)"
-      - name: Build Windows installer and portable EXE
-        run: npm run dist
-      - name: List build outputs
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore NEXUS.Frontlines.csproj
+      - name: Publish self-contained native WPF EXE
+        run: dotnet publish NEXUS.Frontlines.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+      - name: Verify executable
         shell: pwsh
         run: |
-          Get-ChildItem -Path dist -Filter *.exe | Format-Table Name,Length
-          if (-not (Get-ChildItem -Path dist -Filter *.exe)) { throw "No EXE files were produced." }
+          $exe = Get-Item "publish/NEXUS FRONTLINES.exe"
+          if ($exe.Length -lt 10000000) { throw "Native WPF EXE is missing or unexpectedly small." }
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: "v0.2.${{ github.run_number }}"
-          name: "NEXUS: FRONTLINES v0.2.${{ github.run_number }}"
+          tag_name: "v0.3.${{ github.run_number }}"
+          name: "NEXUS: FRONTLINES v0.3.${{ github.run_number }} — Native Windows"
           target_commitish: "${{ github.sha }}"
           generate_release_notes: true
           prerelease: true
           fail_on_unmatched_files: true
           files: |
-            dist/*setup*.exe
-            dist/*portable*.exe
+            publish/NEXUS FRONTLINES.exe
+            dist/*setup-x64.exe
