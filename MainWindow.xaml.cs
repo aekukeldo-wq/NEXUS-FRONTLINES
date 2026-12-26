@@ -787,7 +787,35 @@ public partial class MainWindow : Window
             Data = land,
             Fill = landBrush,
             Stroke = coastStrokeBrush,
-            StrokeThickness = 1.2,
+            StrokeThickness = 1.7,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = Color.FromRgb(2, 10, 18),
+                BlurRadius = 22,
+                ShadowDepth = 5,
+                Opacity = 0.48
+            },
+            IsHitTestVisible = false
+        });
+
+        // Subtle geographic grid gives the ocean depth without adding hit-testable elements.
+        var mapGrid = new GeometryGroup();
+        for (int i = 1; i < 10; i++)
+        {
+            double x = 12 + mw * i / 10.0;
+            mapGrid.Children.Add(new LineGeometry(new Point(x, 12), new Point(x, height - 12)));
+        }
+        for (int i = 1; i < 7; i++)
+        {
+            double y = 12 + mh * i / 7.0;
+            mapGrid.Children.Add(new LineGeometry(new Point(12, y), new Point(width - 12, y)));
+        }
+        mapGrid.Freeze();
+        MapCanvas.Children.Add(new System.Windows.Shapes.Path
+        {
+            Data = mapGrid,
+            Stroke = new SolidColorBrush(Color.FromArgb(42, 178, 221, 231)),
+            StrokeThickness = 0.7,
             IsHitTestVisible = false
         });
 
@@ -862,8 +890,15 @@ public partial class MainWindow : Window
         selectedRegionPath = new System.Windows.Shapes.Path
         {
             Fill = Brushes.Transparent,
-            Stroke = whiteLabelBrush,
-            StrokeThickness = 2.2,
+            Stroke = new SolidColorBrush(Color.FromRgb(235, 255, 249)),
+            StrokeThickness = 3.0,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = Color.FromRgb(74, 236, 196),
+                BlurRadius = 18,
+                ShadowDepth = 0,
+                Opacity = 0.82
+            },
             Clip = land,
             IsHitTestVisible = false,
             Data = selectedRegion >= 0 && selectedRegion < regionGeometries.Count
@@ -884,17 +919,37 @@ public partial class MainWindow : Window
         {
             if (!region.IsCapital || region.Owner < 0 || region.Owner >= nations.Count) continue;
             Point center = new(12 + region.X * mw, 12 + region.Y * mh);
+            var capitalHalo = new Ellipse
+            {
+                Width = 19,
+                Height = 19,
+                Fill = new SolidColorBrush(Color.FromArgb(34, 91, 240, 202)),
+                Stroke = new SolidColorBrush(Color.FromArgb(190, 91, 240, 202)),
+                StrokeThickness = 1.2,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Color.FromRgb(91, 240, 202),
+                    BlurRadius = 13,
+                    ShadowDepth = 0,
+                    Opacity = 0.72
+                },
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(capitalHalo, center.X - 9.5);
+            Canvas.SetTop(capitalHalo, center.Y - 9.5);
+            capitalsLayer.Children.Add(capitalHalo);
+
             var capital = new Ellipse
             {
-                Width = 10,
-                Height = 10,
+                Width = 8,
+                Height = 8,
                 Fill = whiteLabelBrush,
-                Stroke = Brushes.Black,
+                Stroke = new SolidColorBrush(Color.FromRgb(13, 35, 44)),
                 StrokeThickness = 1.5,
                 IsHitTestVisible = false
             };
-            Canvas.SetLeft(capital, center.X - 5);
-            Canvas.SetTop(capital, center.Y - 5);
+            Canvas.SetLeft(capital, center.X - 4);
+            Canvas.SetTop(capital, center.Y - 4);
             capitalsLayer.Children.Add(capital);
             AddLabel(capitalsLayer, nations[region.Owner].Tag, center.X, center.Y - 16, 10, true,
                 nationLabelBrushes[region.Owner]);
