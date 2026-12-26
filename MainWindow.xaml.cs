@@ -1106,8 +1106,8 @@ public partial class MainWindow : Window
         double bestDistSq = double.MaxValue;
         int bucketX = (int)Math.Floor(normX / RegionHitBucketSize);
         int bucketY = (int)Math.Floor(normY / RegionHitBucketSize);
-        // Nearby bucket search avoids scanning every province for ordinary map clicks.
-        // Fall back to the full scan only for sparse/off-map edge buckets.
+        // Search outward until the best candidate is closer than any unvisited bucket.
+        // Fall back to the full scan only for sparse or unusually distant cases.
         for (int radius = 1; radius <= 3 && hit < 0; radius++)
         {
             for (int by = bucketY - radius; by <= bucketY + radius; by++)
@@ -1926,15 +1926,18 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
                     long latestSequence = Volatile.Read(ref autosaveSequence);
                     if (latestSequence == pendingSequence) break;
 
-                    // A newer snapshot was requested while writing. Return to the UI
-                    // dispatcher to capture a fresh consistent model snapshot.
-                    Dispatcher.BeginInvoke(new Action(SaveAutosave), DispatcherPriority.Background);
                     break;
                 }
             }
             finally
             {
                 Interlocked.Exchange(ref autosaveWorkerScheduled, 0);
+                if (Volatile.Read(ref autosaveSequence) != sequence)
+                {
+                    // Capture the newest consistent state on the dispatcher only after
+                    // releasing the single-worker gate to avoid losing the final save.
+                    Dispatcher.BeginInvoke(new Action(SaveAutosave), DispatcherPriority.Background);
+                }
             }
         });
     }
