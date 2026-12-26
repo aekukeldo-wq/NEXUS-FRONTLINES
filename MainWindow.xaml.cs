@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
-using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -45,15 +44,23 @@ public sealed class Nation
             income = AddBounded(income, (long)Factories * 90);
             income = AddBounded(income, (long)Academies * 55);
             income = AddBounded(income, (long)Ai * 35);
-            long upkeep = (long)Schools * 8 + (long)Roads * 10 +
-                          (long)Academies * 20 + (long)Factories * 35 +
-                          (long)Ai * 20 + (long)Tanks * 8;
+
+            long upkeep = 0;
+            upkeep = AddBounded(upkeep, (long)Math.Max(0, Schools) * 8);
+            upkeep = AddBounded(upkeep, (long)Math.Max(0, Roads) * 10);
+            upkeep = AddBounded(upkeep, (long)Math.Max(0, Academies) * 20);
+            upkeep = AddBounded(upkeep, (long)Math.Max(0, Factories) * 35);
+            upkeep = AddBounded(upkeep, (long)Math.Max(0, Ai) * 20);
+            upkeep = AddBounded(upkeep, (long)Math.Max(0, Tanks) * 8);
             return Math.Max(0, income - upkeep);
         }
     }
 
-    private static long AddBounded(long left, long right) =>
-        left >= GameRules.MaxIncome - right ? GameRules.MaxIncome : left + right;
+    private static long AddBounded(long left, long right)
+    {
+        if (right <= 0) return left;
+        return left >= GameRules.MaxIncome - right ? GameRules.MaxIncome : left + right;
+    }
 }
 
 public sealed class RegionState
@@ -94,47 +101,102 @@ internal static class GameRules
     public static int IncrementClamped(int value) =>
         value == int.MaxValue ? value : value + 1;
 
+    public static int AddClampedInt(int value, int delta, int maximum = int.MaxValue)
+    {
+        if (delta <= 0) return Math.Max(0, value + delta);
+        return value >= maximum - delta ? maximum : value + delta;
+    }
+
     public static long GetUpgradeCost(string key, int currentLevel)
     {
         long baseCost = key switch
         {
-            "school" => 300, "road" => 250, "academy" => 500,
-            "factory" => 650, "ai" => 450, "tank" => 400, _ => 0
+            "school" => 300,
+            "road" => 250,
+            "academy" => 500,
+            "factory" => 650,
+            "ai" => 450,
+            "tank" => 400,
+            _ => 0
         };
         double growth = key switch
         {
-            "school" => 1.15, "road" => 1.14, "academy" => 1.17,
-            "factory" => 1.18, "ai" => 1.25, "tank" => 1.16, _ => 1.0
+            "school" => 1.15,
+            "road" => 1.14,
+            "academy" => 1.17,
+            "factory" => 1.18,
+            "ai" => 1.25,
+            "tank" => 1.16,
+            _ => 1.0
         };
         if (baseCost == 0) return 0;
         double scaled = baseCost * Math.Pow(growth, Math.Max(0, currentLevel));
         return !double.IsFinite(scaled) || scaled >= MaxMoney
-            ? MaxMoney : Math.Max(baseCost, (long)Math.Ceiling(scaled));
+            ? MaxMoney
+            : Math.Max(baseCost, (long)Math.Ceiling(scaled));
     }
 }
 
 public partial class MainWindow : Window
 {
+    private const long MaxBackupFileSizeBytes = 10 * 1024 * 1024;
+    private const int MaxRegionsCount = 1200;
+    private const double MinLongitude = -13, MaxLongitude = 45, MinLatitude = 34, MaxLatitude = 73;
+
     private readonly List<Nation> nations = new();
     private readonly List<RegionState> regions = new();
+    private readonly Dictionary<int, int> regionIndexById = new();
     private int selectedRegion = -1;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer resizeDebounceTimer = new() { Interval = TimeSpan.FromMilliseconds(90) };
     private readonly Random random = new();
+    private readonly object autosaveLock = new();
+    private long autosaveSequence;
+    private bool capitalLayerDirty;
     private int player = -1;
     private int selected = -1;
+    private int lastBorderRefreshSelected = -2;
+    private int lastBorderRefreshTanks = -1;
     private int month = 1;
     private int year = 1;
     private bool paused = true;
 
-    private const double MinLongitude = -13, MaxLongitude = 45, MinLatitude = 34, MaxLatitude = 73;
     private readonly List<List<Point>> landPolygons = new();
     private GeometryGroup? landGeometry;
     private readonly List<Point[]> regionCells = new();
-    private readonly List<Geometry> regionHitGeometries = new();
-    private readonly List<int> regionHitIds = new();
+    private readonly List<Geometry> regionGeometries = new();
+    private readonly List<System.Windows.Shapes.Path> regionPaths = new();
+    private readonly List<FrameworkElement?> regionInfraElements = new();
     private readonly Dictionary<int, List<int>> regionNeighbors = new();
-    private bool mapNeedsRebuild = true;
+
+    private Canvas? regionsClipHost;
+    private Canvas? infraLayer;
+    private Canvas? capitalsLayer;
+    private System.Windows.Shapes.Path? selectedRegionPath;
+    private readonly MatrixTransform mapTransform = new();
+
+    private readonly SolidColorBrush oceanBrush = Freeze(new SolidColorBrush(Color.FromRgb(181, 207, 218)));
+    private readonly SolidColorBrush landBrush = Freeze(new SolidColorBrush(Color.FromRgb(224, 222, 204)));
+    private readonly SolidColorBrush coastStrokeBrush = Freeze(new SolidColorBrush(Color.FromRgb(95, 112, 111)));
+    private readonly SolidColorBrush borderStrokeBrush = Freeze(new SolidColorBrush(Color.FromRgb(43, 61, 69)));
+    private readonly SolidColorBrush neutralFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(178, 184, 176)));
+    private readonly SolidColorBrush schoolFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(239, 233, 207)));
+    private readonly SolidColorBrush academyFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(106, 157, 196)));
+    private readonly SolidColorBrush factoryFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(184, 116, 75)));
+    private readonly SolidColorBrush roofFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(65, 77, 85)));
+    private readonly SolidColorBrush roadStrokeBrush = Freeze(new SolidColorBrush(Color.FromRgb(105, 92, 75)));
+    private readonly SolidColorBrush defaultLabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(28, 48, 59)));
+    private readonly SolidColorBrush whiteLabelBrush = Freeze(new SolidColorBrush(Colors.White));
+    private readonly SolidColorBrush darkLabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(25, 38, 48)));
+    private readonly SolidColorBrush[] nationBrushes = new SolidColorBrush[8];
+    private readonly SolidColorBrush[] nationLabelBrushes = new SolidColorBrush[8];
+
+    private bool mapGeometryNeedsRebuild = true;
     private double lastMapWidth = -1, lastMapHeight = -1;
+    private readonly HashSet<int> dirtyRegionOwners = new();
+    private readonly HashSet<int> dirtyRegionInfra = new();
+    private bool selectionHighlightDirty;
+
     private static readonly (double Longitude, double Latitude)[] CapitalLocations =
     {
         (-0.12, 51.51), (18.06, 59.33), (2.35, 48.86), (13.40, 52.52),
@@ -144,6 +206,7 @@ public partial class MainWindow : Window
         { "Валь", "Нор", "Эст", "Аль", "Рив", "Каль", "Мор", "Лан", "Тар", "Бел", "Ор", "Фаль", "Дор", "Сев", "Ар" };
     private static readonly string[] IndependentNamePartsB =
         { "дория", "марк", "вения", "ланд", "град", "ория", "стан", "бург", "вальд", "ния", "монт", "рия" };
+
     private bool lightTheme;
     private double mapZoom = 1.0;
     private Vector mapPan = new(0, 0);
@@ -151,16 +214,32 @@ public partial class MainWindow : Window
     private Point panStart;
     private Vector panOrigin;
     private bool restoringAutosave;
-    private string PreferencesPath => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NEXUS FRONTLINES", "preferences.json");
-    private string BackupFolder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups");
+
+    private string PreferencesPath => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "NEXUS FRONTLINES", "preferences.json");
+    private string BackupFolder => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        "NEXUS FRONTLINES", "Backups");
+    private string AutosavePath => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "NEXUS FRONTLINES", "autosave.json");
+
     private sealed record BackupListItem(string Name, string Details, string Path)
     {
         public override string ToString() => Name + "   ·   " + Details;
     }
 
-    private string AutosavePath => System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "NEXUS FRONTLINES", "autosave.json");
+    private static SolidColorBrush Freeze(SolidColorBrush brush)
+    {
+        brush.Freeze();
+        return brush;
+    }
+
+    private SolidColorBrush GetOwnerBrush(int owner) =>
+        owner >= 0 && owner < nationBrushes.Length && nationBrushes[owner] is not null
+            ? nationBrushes[owner]
+            : neutralFillBrush;
 
     private static bool AreNeighbors(int a, int b) =>
         a >= 0 && a < 8 && b >= 0 && b < 8 && a != b &&
@@ -169,6 +248,13 @@ public partial class MainWindow : Window
     private static Point GeoToMap(double longitude, double latitude) =>
         new((longitude - MinLongitude) / (MaxLongitude - MinLongitude),
             (MaxLatitude - latitude) / (MaxLatitude - MinLatitude));
+
+    private void RebuildRegionIndexCache()
+    {
+        regionIndexById.Clear();
+        for (int i = 0; i < regions.Count; i++)
+            regionIndexById[regions[i].Id] = i;
+    }
 
     private void LoadEuropeLand()
     {
@@ -189,7 +275,8 @@ public partial class MainWindow : Window
             }
             if (ring.Count >= 3) landPolygons.Add(ring);
         }
-        if (landPolygons.Count < 20) throw new InvalidOperationException("География Европы загружена не полностью.");
+        if (landPolygons.Count < 20)
+            throw new InvalidOperationException("География Европы загружена не полностью.");
     }
 
     private bool IsLand(Point point)
@@ -215,28 +302,39 @@ public partial class MainWindow : Window
         return dx * dx + dy * dy;
     }
 
-    private static List<Point> ClipCell(List<Point> polygon, Point site, Point other)
+    private static void ClipCellInPlace(List<Point> input, List<Point> output, Point site, Point other)
     {
-        if (polygon.Count == 0) return polygon;
+        output.Clear();
+        if (input.Count == 0) return;
         double nx = other.X - site.X, ny = other.Y - site.Y;
-        double limit = (other.X * other.X + other.Y * other.Y - site.X * site.X - site.Y * site.Y) / 2;
-        var output = new List<Point>();
-        Point previous = polygon[^1];
-        double pv = previous.X * nx + previous.Y * ny - limit;
-        foreach (Point current in polygon)
+        if (Math.Abs(nx) < 1e-12 && Math.Abs(ny) < 1e-12)
         {
+            output.AddRange(input);
+            return;
+        }
+        double limit = (other.X * other.X + other.Y * other.Y - site.X * site.X - site.Y * site.Y) * 0.5;
+        Point previous = input[^1];
+        double pv = previous.X * nx + previous.Y * ny - limit;
+        for (int i = 0; i < input.Count; i++)
+        {
+            Point current = input[i];
             double cv = current.X * nx + current.Y * ny - limit;
             bool ci = cv <= 0, pi = pv <= 0;
             if (ci != pi)
             {
-                double t = pv / (pv - cv);
-                output.Add(new Point(previous.X + (current.X - previous.X) * t,
-                                     previous.Y + (current.Y - previous.Y) * t));
+                double denom = pv - cv;
+                if (Math.Abs(denom) > 1e-12)
+                {
+                    double t = pv / denom;
+                    output.Add(new Point(
+                        previous.X + (current.X - previous.X) * t,
+                        previous.Y + (current.Y - previous.Y) * t));
+                }
             }
             if (ci) output.Add(current);
-            previous = current; pv = cv;
+            previous = current;
+            pv = cv;
         }
-        return output;
     }
 
     private static string MakeIndependentName(Random rng) =>
@@ -246,7 +344,7 @@ public partial class MainWindow : Window
     private void GenerateRegions()
     {
         regions.Clear();
-        mapNeedsRebuild = true;
+        mapGeometryNeedsRebuild = true;
         if (landPolygons.Count == 0) LoadEuropeLand();
 
         // A jittered geographic lattice produces hundreds of irregular Voronoi provinces.
@@ -290,8 +388,13 @@ public partial class MainWindow : Window
             string name = owner >= 0 ? nations[owner].Name + " · столица" : MakeIndependentName(rng);
             regions.Add(new RegionState
             {
-                Id = id, Owner = owner, IndependentStateId = id, Name = name,
-                X = sites[i].X, Y = sites[i].Y, IsCapital = owner >= 0,
+                Id = id,
+                Owner = owner,
+                IndependentStateId = id,
+                Name = name,
+                X = sites[i].X,
+                Y = sites[i].Y,
+                IsCapital = owner >= 0,
                 Development = owner >= 0 ? 2 : rng.Next(0, 2),
                 Fortification = owner >= 0 ? 1 : 0,
                 Population = owner >= 0 ? 45000 : rng.Next(1200, 9000),
@@ -300,63 +403,127 @@ public partial class MainWindow : Window
                 Troops = owner >= 0 ? 80 : rng.Next(2, 9)
             });
         }
-        if (regions.Count < 250) throw new InvalidOperationException("Недостаточно регионов для карты Европы.");
+        if (regions.Count < 250)
+            throw new InvalidOperationException("Недостаточно регионов для карты Европы.");
+        RebuildRegionIndexCache();
         BuildRegionCells();
         BuildRegionNeighborCache();
-        mapNeedsRebuild = true;
+        mapGeometryNeedsRebuild = true;
         landGeometry = null;
     }
 
     private void BuildRegionCells()
     {
         regionCells.Clear();
-        for (int i = 0; i < regions.Count; i++)
+        int count = regions.Count;
+        var sites = new Point[count];
+        for (int i = 0; i < count; i++)
+            sites[i] = new Point(regions[i].X, regions[i].Y);
+
+        var bufferA = new List<Point>(16);
+        var bufferB = new List<Point>(16);
+        var candidateIndices = new int[count];
+        var candidateDistances = new double[count];
+
+        for (int i = 0; i < count; i++)
         {
-            var cell = new List<Point> { new(0,0), new(1,0), new(1,1), new(0,1) };
-            Point site = new(regions[i].X, regions[i].Y);
-            for (int j = 0; j < regions.Count && cell.Count > 0; j++)
+            bufferA.Clear();
+            bufferA.Add(new Point(0, 0));
+            bufferA.Add(new Point(1, 0));
+            bufferA.Add(new Point(1, 1));
+            bufferA.Add(new Point(0, 1));
+
+            Point site = sites[i];
+            int candCount = 0;
+            for (int j = 0; j < count; j++)
             {
                 if (i == j) continue;
-                cell = ClipCell(cell, site, new Point(regions[j].X, regions[j].Y));
+                double dSq = DistanceSquared(site, sites[j]);
+                if (dSq > 0.04) continue; // Local cutoff; only nearby sites clip a Voronoi cell.
+                candidateIndices[candCount] = j;
+                candidateDistances[candCount] = dSq;
+                candCount++;
             }
-            regionCells.Add(cell.ToArray());
+
+            if (candCount == 0)
+            {
+                for (int j = 0; j < count; j++)
+                {
+                    if (i == j) continue;
+                    candidateIndices[candCount] = j;
+                    candidateDistances[candCount] = DistanceSquared(site, sites[j]);
+                    candCount++;
+                }
+            }
+
+            Array.Sort(candidateDistances, candidateIndices, 0, candCount);
+
+            for (int k = 0; k < candCount && bufferA.Count > 0; k++)
+            {
+                // Half-plane distance check: if all current vertices are strictly closer to site than to other, skip.
+                double distSq = candidateDistances[k];
+                double maxVertDistSq = 0;
+                for (int v = 0; v < bufferA.Count; v++)
+                {
+                    double vd = DistanceSquared(site, bufferA[v]);
+                    if (vd > maxVertDistSq) maxVertDistSq = vd;
+                }
+                if (distSq > 4.0 * maxVertDistSq + 1e-9) break;
+
+                ClipCellInPlace(bufferA, bufferB, site, sites[candidateIndices[k]]);
+                (bufferA, bufferB) = (bufferB, bufferA);
+            }
+            regionCells.Add(bufferA.ToArray());
         }
     }
 
     private void BuildRegionNeighborCache()
     {
         regionNeighbors.Clear();
-        for (int i = 0; i < regions.Count; i++) regionNeighbors[i] = new List<int>();
         for (int i = 0; i < regions.Count; i++)
-        for (int j = i + 1; j < regions.Count; j++)
+            regionNeighbors[regions[i].Id] = new List<int>(6);
+
+        for (int i = 0; i < regions.Count; i++)
         {
-            if (DistanceSquared(new Point(regions[i].X, regions[i].Y), new Point(regions[j].X, regions[j].Y)) >= .0035) continue;
-            regionNeighbors[i].Add(j);
-            regionNeighbors[j].Add(i);
+            Point a = new(regions[i].X, regions[i].Y);
+            int idA = regions[i].Id;
+            List<int> listA = regionNeighbors[idA];
+            for (int j = i + 1; j < regions.Count; j++)
+            {
+                if (DistanceSquared(a, new Point(regions[j].X, regions[j].Y)) >= .0035) continue;
+                int idB = regions[j].Id;
+                listA.Add(idB);
+                regionNeighbors[idB].Add(idA);
+            }
         }
     }
-
-    private bool AreRegionsNeighbors(RegionState a, RegionState b) =>
-        regionNeighbors.TryGetValue(a.Id, out List<int>? neighbors) && neighbors.Contains(b.Id);
-
 
     private bool IsPlayerControlled(int index) =>
         index == player || (index >= 0 && index < nations.Count && nations[index].OverlordIndex == player);
 
-    private void RefreshBorderControls()
+    private void RefreshBorderControls(bool force = false)
     {
         if (selected < 0 || selected >= nations.Count) return;
         Nation current = nations[selected];
+        bool canDeploy = IsPlayerControlled(selected) && current.Tanks > 0;
+        if (!force && selected == lastBorderRefreshSelected && current.Tanks == lastBorderRefreshTanks &&
+            BorderTargetCombo.IsEnabled == canDeploy)
+            return;
+
+        object? previousTarget = selected == lastBorderRefreshSelected ? BorderTargetCombo.SelectedValue : null;
+        lastBorderRefreshSelected = selected;
+        lastBorderRefreshTanks = current.Tanks;
+
         BorderTargetCombo.ItemsSource = Enumerable.Range(0, nations.Count)
             .Where(i => AreNeighbors(selected, i))
             .Select(i => new { Index = i, Label = nations[i].Name + " · " + current.BorderTanks[i] })
             .ToList();
         BorderTargetCombo.DisplayMemberPath = "Label";
         BorderTargetCombo.SelectedValuePath = "Index";
-        BorderTargetCombo.SelectedValue = null;
-        BorderTargetCombo.IsEnabled = IsPlayerControlled(selected) && current.Tanks > 0;
-        BorderTankCountText.Text = "0";
-        DeployTanksButton.IsEnabled = BorderTargetCombo.IsEnabled;
+        BorderTargetCombo.SelectedValue = previousTarget;
+        BorderTargetCombo.IsEnabled = canDeploy;
+        if (force || previousTarget is null) BorderTankCountText.Text = "0";
+        DeployTanksButton.IsEnabled = canDeploy;
     }
 
     private void DeployTanks_Click(object sender, RoutedEventArgs args)
@@ -378,9 +545,8 @@ public partial class MainWindow : Window
         }
         country.BorderTanks[target] = requested;
         Log($"На границе с {nations[target].Name} назначено {requested} единиц техники.");
-        RefreshBorderControls();
+        RefreshBorderControls(force: true);
         UpdateUi();
-        DrawMap();
     }
 
     private void ThemeToggle_Click(object sender, RoutedEventArgs args)
@@ -388,8 +554,6 @@ public partial class MainWindow : Window
         lightTheme = !lightTheme;
         ApplyTheme();
         SavePreferences();
-        mapNeedsRebuild = true;
-        DrawMap();
     }
 
     private void ApplyTheme()
@@ -441,18 +605,28 @@ public partial class MainWindow : Window
 
     private void SetThemeBrush(string key, string color)
     {
-        Resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)!);
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)!);
+        brush.Freeze();
+        Resources[key] = brush;
     }
 
     public MainWindow()
     {
         InitializeComponent();
+        MapCanvas.RenderTransform = mapTransform;
         LoadPreferences();
         ApplyTheme();
+
         timer.Tick += (_, _) => Tick();
+        resizeDebounceTimer.Tick += (_, _) =>
+        {
+            resizeDebounceTimer.Stop();
+            mapGeometryNeedsRebuild = true;
+            DrawMap();
+        };
+
         Loaded += (_, _) =>
         {
-            DrawMap();
             if (TryLoadAutosave())
             {
                 paused = false;
@@ -464,24 +638,35 @@ public partial class MainWindow : Window
             }
             else
             {
+                DrawMap();
                 UpdateUi();
                 NewGame_Click(this, new RoutedEventArgs());
             }
         };
-        SizeChanged += (_, _) => { mapNeedsRebuild = true; DrawMap(); };
+        SizeChanged += (_, _) =>
+        {
+            resizeDebounceTimer.Stop();
+            resizeDebounceTimer.Start();
+        };
         Closing += (_, _) =>
         {
             timer.Stop();
-            if (player >= 0 && player < nations.Count) SaveAutosave();
+            resizeDebounceTimer.Stop();
+            if (player >= 0 && player < nations.Count) SaveAutosaveSync();
         };
-        Closed += (_, _) => timer.Stop();
-        VersionLabel.Text = "Версия " + (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0");
+        Closed += (_, _) =>
+        {
+            timer.Stop();
+            resizeDebounceTimer.Stop();
+        };
+
+        VersionLabel.Text = "Версия " + (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.3.68");
         CreateInitialNations();
         foreach (Button button in DevelopmentPanel.Children.OfType<Button>())
-            button.ToolTip = UpgradeDescription(button.Tag?.ToString() ?? "", nations[0]);
+            button.ToolTip = UpgradeDescription(button.Tag?.ToString() ?? "", nations[0], null);
     }
 
-    private void CreateInitialNations()
+    private void CreateInitialNations(bool generateRegions = true)
     {
         nations.Clear();
         string[] definitions =
@@ -496,14 +681,15 @@ public partial class MainWindow : Window
             "Qwen|QWEN|#EAA04B|90000|50|55|12000|3|900"
         };
 
-        foreach (string definition in definitions)
+        for (int i = 0; i < definitions.Length; i++)
         {
-            string[] parts = definition.Split('|');
+            string[] parts = definitions[i].Split('|');
+            Color color = (Color)ColorConverter.ConvertFromString(parts[2])!;
             nations.Add(new Nation
             {
                 Name = parts[0],
                 Tag = parts[1],
-                Color = (Color)ColorConverter.ConvertFromString(parts[2])!,
+                Color = color,
                 Population = long.Parse(parts[3], CultureInfo.InvariantCulture),
                 Education = int.Parse(parts[4], CultureInfo.InvariantCulture),
                 Life = int.Parse(parts[5], CultureInfo.InvariantCulture),
@@ -511,9 +697,31 @@ public partial class MainWindow : Window
                 Ai = int.Parse(parts[7], CultureInfo.InvariantCulture),
                 Coders = long.Parse(parts[8], CultureInfo.InvariantCulture)
             });
+            nationBrushes[i] = Freeze(new SolidColorBrush(color));
+            nationLabelBrushes[i] = IsDarkColor(color) ? whiteLabelBrush : darkLabelBrush;
         }
-        LoadEuropeLand();
-        GenerateRegions();
+        if (landPolygons.Count == 0) LoadEuropeLand();
+        if (generateRegions) GenerateRegions();
+    }
+
+    private void ApplyMapTransform()
+    {
+        mapTransform.Matrix = new Matrix(mapZoom, 0, 0, mapZoom, mapPan.X, mapPan.Y);
+    }
+
+    private void MarkRegionOwnerDirty(int regionIndex)
+    {
+        if (regionIndex >= 0 && regionIndex < regions.Count)
+        {
+            dirtyRegionOwners.Add(regionIndex);
+            if (regions[regionIndex].IsCapital) capitalLayerDirty = true;
+        }
+    }
+
+    private void MarkRegionInfraDirty(int regionIndex)
+    {
+        if (regionIndex >= 0 && regionIndex < regions.Count)
+            dirtyRegionInfra.Add(regionIndex);
     }
 
     private void DrawMap()
@@ -522,130 +730,331 @@ public partial class MainWindow : Window
             nations.Count != 8 || regions.Count < 200 || landPolygons.Count == 0) return;
 
         double width = MapCanvas.ActualWidth, height = MapCanvas.ActualHeight;
-        MapCanvas.RenderTransform = new MatrixTransform(new Matrix(mapZoom, 0, 0, mapZoom, mapPan.X, mapPan.Y));
+        ApplyMapTransform();
         bool sizeChanged = Math.Abs(width - lastMapWidth) > .5 || Math.Abs(height - lastMapHeight) > .5;
-        if (!mapNeedsRebuild && !sizeChanged) return;
 
-        mapNeedsRebuild = false;
+        if (!mapGeometryNeedsRebuild && !sizeChanged)
+        {
+            ApplyIncrementalMapUpdates();
+            return;
+        }
+
+        mapGeometryNeedsRebuild = false;
+        dirtyRegionOwners.Clear();
+        dirtyRegionInfra.Clear();
+        selectionHighlightDirty = false;
         lastMapWidth = width;
         lastMapHeight = height;
+
         MapCanvas.Children.Clear();
-        regionHitGeometries.Clear();
-        regionHitIds.Clear();
+        regionGeometries.Clear();
+        regionPaths.Clear();
+        regionInfraElements.Clear();
         if (regionCells.Count != regions.Count) BuildRegionCells();
 
         double mw = Math.Max(1, width - 24), mh = Math.Max(1, height - 24);
         Point Screen(Point p) => new(12 + p.X * mw, 12 + p.Y * mh);
-        MapCanvas.Children.Add(new Rectangle { Width = width, Height = height,
-            Fill = new SolidColorBrush(Color.FromRgb(181,207,218)), IsHitTestVisible = false });
+
+        MapCanvas.Children.Add(new Rectangle
+        {
+            Width = width,
+            Height = height,
+            Fill = oceanBrush,
+            IsHitTestVisible = false
+        });
 
         var land = new GeometryGroup { FillRule = FillRule.Nonzero };
         foreach (List<Point> polygon in landPolygons)
         {
             if (polygon.Count < 3) continue;
             var geometry = new StreamGeometry();
-            using (var ctx = geometry.Open())
+            using (StreamGeometryContext ctx = geometry.Open())
             {
                 ctx.BeginFigure(Screen(polygon[0]), true, true);
-                ctx.PolyLineTo(polygon.Skip(1).Select(Screen).ToList(), true, false);
+                var pts = new Point[polygon.Count - 1];
+                for (int i = 1; i < polygon.Count; i++) pts[i - 1] = Screen(polygon[i]);
+                ctx.PolyLineTo(pts, true, false);
             }
             geometry.Freeze();
             land.Children.Add(geometry);
         }
         land.Freeze();
         landGeometry = land;
+
+        // Base land silhouette underneath region cells.
         MapCanvas.Children.Add(new System.Windows.Shapes.Path
         {
-            Data = land, Fill = new SolidColorBrush(Color.FromRgb(224,222,204)),
-            Stroke = new SolidColorBrush(Color.FromRgb(95,112,111)), StrokeThickness = 1.2,
+            Data = land,
+            Fill = landBrush,
+            Stroke = coastStrokeBrush,
+            StrokeThickness = 1.2,
             IsHitTestVisible = false
         });
 
-        var ownerGeometries = Enumerable.Range(-1, nations.Count + 1).ToDictionary(owner => owner, _ => new GeometryGroup());
+        // Single hardware Clip for all Voronoi region polygons instead of 400+ CombinedGeometry.Intersect CSG ops.
+        regionsClipHost = new Canvas
+        {
+            Width = width,
+            Height = height,
+            Clip = land,
+            IsHitTestVisible = false
+        };
+        infraLayer = new Canvas
+        {
+            Width = width,
+            Height = height,
+            Clip = land,
+            IsHitTestVisible = false
+        };
+        capitalsLayer = new Canvas
+        {
+            Width = width,
+            Height = height,
+            IsHitTestVisible = false
+        };
+
         for (int i = 0; i < regions.Count; i++)
         {
             RegionState region = regions[i];
             Point[] cell = regionCells[i];
-            if (cell.Length < 3) continue;
-            var geometry = new StreamGeometry();
-            using (var ctx = geometry.Open())
+            Geometry geom;
+            if (cell.Length < 3)
             {
-                ctx.BeginFigure(Screen(cell[0]), true, true);
-                ctx.PolyLineTo(cell.Skip(1).Select(Screen).ToList(), true, false);
+                geom = Geometry.Empty;
             }
-            geometry.Freeze();
-            var clipped = new CombinedGeometry(GeometryCombineMode.Intersect, geometry, land);
-            clipped.Freeze();
-            regionHitGeometries.Add(clipped);
-            regionHitIds.Add(i);
-            ownerGeometries[region.Owner].Children.Add(clipped);
+            else
+            {
+                var sg = new StreamGeometry();
+                using (StreamGeometryContext ctx = sg.Open())
+                {
+                    ctx.BeginFigure(Screen(cell[0]), true, true);
+                    var pts = new Point[cell.Length - 1];
+                    for (int k = 1; k < cell.Length; k++) pts[k - 1] = Screen(cell[k]);
+                    ctx.PolyLineTo(pts, true, false);
+                }
+                sg.Freeze();
+                geom = sg;
+            }
+            regionGeometries.Add(geom);
+
+            var path = new System.Windows.Shapes.Path
+            {
+                Data = geom,
+                Fill = GetOwnerBrush(region.Owner),
+                Stroke = borderStrokeBrush,
+                StrokeThickness = 0.55,
+                IsHitTestVisible = false
+            };
+            regionPaths.Add(path);
+            regionsClipHost.Children.Add(path);
+
             Point center = Screen(new Point(region.X, region.Y));
-            DrawRegionInfrastructure(region, center);
-            if (region.IsCapital && region.Owner >= 0)
-            {
-                var capital = new Ellipse { Width = 10, Height = 10, Fill = Brushes.White,
-                    Stroke = Brushes.Black, StrokeThickness = 1.5, IsHitTestVisible = false,
-                    ToolTip = "Столица " + nations[region.Owner].Name };
-                Canvas.SetLeft(capital, center.X - 5); Canvas.SetTop(capital, center.Y - 5);
-                MapCanvas.Children.Add(capital);
-                AddLabel(nations[region.Owner].Tag, center.X, center.Y - 16, 10, true,
-                    GetReadableTextColor(nations[region.Owner].Color));
-            }
+            FrameworkElement? infraVisual = BuildRegionInfrastructureVisual(region, center);
+            regionInfraElements.Add(infraVisual);
+            if (infraVisual is not null) infraLayer.Children.Add(infraVisual);
+
         }
-        foreach (var group in ownerGeometries)
+
+        // Layer order: Ocean -> Land -> Region fills -> Infrastructure (now visible!) -> Selection -> Capitals & Title.
+        MapCanvas.Children.Add(regionsClipHost);
+        MapCanvas.Children.Add(infraLayer);
+
+        selectedRegionPath = new System.Windows.Shapes.Path
         {
-            if (group.Value.Children.Count == 0) continue;
-            group.Value.Freeze();
-            Color fill = group.Key >= 0 ? nations[group.Key].Color : Color.FromRgb(178,184,176);
-            MapCanvas.Children.Add(new System.Windows.Shapes.Path { Data = group.Value,
-                Fill = new SolidColorBrush(fill), Stroke = new SolidColorBrush(Color.FromRgb(43,61,69)),
-                StrokeThickness = .55, IsHitTestVisible = false });
+            Fill = Brushes.Transparent,
+            Stroke = whiteLabelBrush,
+            StrokeThickness = 2.2,
+            Clip = land,
+            IsHitTestVisible = false,
+            Data = selectedRegion >= 0 && selectedRegion < regionGeometries.Count
+                ? regionGeometries[selectedRegion]
+                : Geometry.Empty
+        };
+        MapCanvas.Children.Add(selectedRegionPath);
+        MapCanvas.Children.Add(capitalsLayer);
+        RebuildCapitalLayer();
+    }
+
+    private void RebuildCapitalLayer()
+    {
+        if (capitalsLayer is null) return;
+        capitalsLayer.Children.Clear();
+        double mw = Math.Max(1, lastMapWidth - 24), mh = Math.Max(1, lastMapHeight - 24);
+        foreach (RegionState region in regions)
+        {
+            if (!region.IsCapital || region.Owner < 0 || region.Owner >= nations.Count) continue;
+            Point center = new(12 + region.X * mw, 12 + region.Y * mh);
+            var capital = new Ellipse
+            {
+                Width = 10,
+                Height = 10,
+                Fill = whiteLabelBrush,
+                Stroke = Brushes.Black,
+                StrokeThickness = 1.5,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(capital, center.X - 5);
+            Canvas.SetTop(capital, center.Y - 5);
+            capitalsLayer.Children.Add(capital);
+            AddLabel(capitalsLayer, nations[region.Owner].Tag, center.X, center.Y - 16, 10, true,
+                nationLabelBrushes[region.Owner]);
         }
-        int selectedHit = regionHitIds.IndexOf(selectedRegion);
-        if (selectedHit >= 0)
-            MapCanvas.Children.Add(new System.Windows.Shapes.Path { Data = regionHitGeometries[selectedHit],
-                Fill = Brushes.Transparent, Stroke = Brushes.White, StrokeThickness = 2.2, IsHitTestVisible = false });
-        AddLabel("ЕВРОПА · " + regions.Count + " РЕГИОНОВ", width / 2, 8, 11, true, Colors.White);
+        AddLabel(capitalsLayer, "ЕВРОПА · " + regions.Count + " РЕГИОНОВ", lastMapWidth / 2, 8, 11, true, whiteLabelBrush);
+        capitalLayerDirty = false;
+    }
+
+    private void ApplyIncrementalMapUpdates()
+    {
+        if (dirtyRegionOwners.Count > 0)
+        {
+            foreach (int idx in dirtyRegionOwners)
+            {
+                if (idx >= 0 && idx < regionPaths.Count && idx < regions.Count)
+                    regionPaths[idx].Fill = GetOwnerBrush(regions[idx].Owner);
+            }
+            dirtyRegionOwners.Clear();
+        }
+
+        if (dirtyRegionInfra.Count > 0 && infraLayer is not null)
+        {
+            double mw = Math.Max(1, lastMapWidth - 24), mh = Math.Max(1, lastMapHeight - 24);
+            foreach (int idx in dirtyRegionInfra)
+            {
+                if (idx < 0 || idx >= regions.Count || idx >= regionInfraElements.Count) continue;
+                FrameworkElement? existing = regionInfraElements[idx];
+                if (existing is not null) infraLayer.Children.Remove(existing);
+
+                RegionState region = regions[idx];
+                Point center = new(12 + region.X * mw, 12 + region.Y * mh);
+                FrameworkElement? replacement = BuildRegionInfrastructureVisual(region, center);
+                regionInfraElements[idx] = replacement;
+                if (replacement is not null) infraLayer.Children.Add(replacement);
+            }
+            dirtyRegionInfra.Clear();
+        }
+
+        if (selectionHighlightDirty && selectedRegionPath is not null)
+        {
+            selectedRegionPath.Data = selectedRegion >= 0 && selectedRegion < regionGeometries.Count
+                ? regionGeometries[selectedRegion]
+                : Geometry.Empty;
+            selectionHighlightDirty = false;
+        }
+
+        if (capitalLayerDirty) RebuildCapitalLayer();
     }
 
     private void MapCanvas_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs args)
     {
+        if (regions.Count == 0 || landGeometry is null) return;
         Point point = args.GetPosition(MapCanvas);
+        if (!landGeometry.FillContains(point)) return;
+
+        // O(N) nearest-site Voronoi lookup without expensive geometry hit-testing.
+        double mw = Math.Max(1, lastMapWidth - 24), mh = Math.Max(1, lastMapHeight - 24);
+        double normX = (point.X - 12) / mw;
+        double normY = (point.Y - 12) / mh;
+        if (normX < 0 || normX > 1 || normY < 0 || normY > 1) return;
+
         int hit = -1;
-        for (int i = 0; i < regionHitGeometries.Count; i++)
-            if (regionHitGeometries[i].FillContains(point)) { hit = regionHitIds[i]; break; }
-        if (hit < 0 || hit >= regions.Count) return;
+        double bestDistSq = double.MaxValue;
+        for (int i = 0; i < regions.Count; i++)
+        {
+            double dx = regions[i].X - normX;
+            double dy = regions[i].Y - normY;
+            double dSq = dx * dx + dy * dy;
+            if (dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                hit = i;
+            }
+        }
+        if (hit < 0) return;
+
         selectedRegion = hit;
         selected = regions[hit].Owner >= 0 ? regions[hit].Owner : -1;
-        mapNeedsRebuild = true;
-        DrawMap(); UpdateUi(); args.Handled = true;
+        selectionHighlightDirty = true;
+        ApplyIncrementalMapUpdates();
+        UpdateUi();
+        args.Handled = true;
     }
 
     private string GetIndependentStateName(RegionState region) =>
-        regions.FirstOrDefault(r => r.Id == region.IndependentStateId)?.Name ?? region.Name;
+        regionIndexById.TryGetValue(region.IndependentStateId, out int idx) && idx < regions.Count
+            ? regions[idx].Name
+            : region.Name;
 
-    private void DrawRegionInfrastructure(RegionState region, Point center)
+    private FrameworkElement? BuildRegionInfrastructureVisual(RegionState region, Point center)
     {
+        bool hasAnyBuilding = region.Schools > 0 || region.Academies > 0 || region.Factories > 0 || region.Roads > 0;
+        if (!hasAnyBuilding && !(region.Owner < 0 && region.Development == 0))
+            return null;
+
+        var container = new Canvas { IsHitTestVisible = false };
         double scale = Math.Clamp(0.55 + region.Development * 0.06, 0.55, 1.0);
         if (region.Schools > 0)
-            DrawBuilding(center.X - 10 * scale, center.Y - 7 * scale, 9 * scale, 8 * scale,
-                Color.FromRgb(239,233,207), true);
+            AddBuildingTo(container, center.X - 10 * scale, center.Y - 7 * scale, 9 * scale, 8 * scale, schoolFillBrush);
         if (region.Academies > 0)
-            DrawBuilding(center.X + 2 * scale, center.Y - 8 * scale, 10 * scale, 8 * scale,
-                Color.FromRgb(106,157,196), false);
-        if (region.Factories > 0) DrawFactory(center.X - 5 * scale, center.Y + 4 * scale);
+            AddBuildingTo(container, center.X + 2 * scale, center.Y - 8 * scale, 10 * scale, 8 * scale, academyFillBrush);
+        if (region.Factories > 0)
+            AddFactoryTo(container, center.X - 5 * scale, center.Y + 4 * scale);
         if (region.Roads > 0)
-            MapCanvas.Children.Add(new Line { X1 = center.X - 13 * scale, Y1 = center.Y + 11 * scale,
-                X2 = center.X + 13 * scale, Y2 = center.Y + 11 * scale,
-                Stroke = new SolidColorBrush(Color.FromRgb(105,92,75)), StrokeThickness = 1.3,
-                IsHitTestVisible = false });
-        if (region.Owner < 0 && region.Development == 0)
+            container.Children.Add(new Line
+            {
+                X1 = center.X - 13 * scale,
+                Y1 = center.Y + 11 * scale,
+                X2 = center.X + 13 * scale,
+                Y2 = center.Y + 11 * scale,
+                Stroke = roadStrokeBrush,
+                StrokeThickness = 1.3,
+                IsHitTestVisible = false
+            });
+        if (region.Owner < 0 && region.Development == 0 && !hasAnyBuilding)
         {
-            var dot = new Ellipse { Width = 3, Height = 3, Fill = Brushes.WhiteSmoke,
-                IsHitTestVisible = false };
-            Canvas.SetLeft(dot, center.X - 1.5); Canvas.SetTop(dot, center.Y - 1.5);
-            MapCanvas.Children.Add(dot);
+            var dot = new Ellipse { Width = 3, Height = 3, Fill = Brushes.WhiteSmoke, IsHitTestVisible = false };
+            Canvas.SetLeft(dot, center.X - 1.5);
+            Canvas.SetTop(dot, center.Y - 1.5);
+            container.Children.Add(dot);
         }
+        return container;
+    }
+
+    private void AddFactoryTo(Canvas container, double x, double y)
+    {
+        AddBuildingTo(container, x, y, 10, 8, factoryFillBrush);
+        var chimney = new Rectangle { Width = 2.5, Height = 5.5, Fill = Brushes.DimGray, IsHitTestVisible = false };
+        Canvas.SetLeft(chimney, x + 6.5);
+        Canvas.SetTop(chimney, y - 4);
+        container.Children.Add(chimney);
+    }
+
+    private void AddBuildingTo(Canvas container, double x, double y, double width, double height, Brush fill)
+    {
+        var roof = new Polygon
+        {
+            Points = new PointCollection
+            {
+                new Point(x - 1.5, y + 1.5),
+                new Point(x + width / 2, y - 3),
+                new Point(x + width + 1.5, y + 1.5)
+            },
+            Fill = roofFillBrush,
+            IsHitTestVisible = false
+        };
+        container.Children.Add(roof);
+
+        var building = new Rectangle
+        {
+            Width = width,
+            Height = height,
+            Fill = fill,
+            Stroke = roofFillBrush,
+            StrokeThickness = 0.8,
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(building, x);
+        Canvas.SetTop(building, y + 1.5);
+        container.Children.Add(building);
     }
 
     private void MapCanvas_MouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs args)
@@ -654,8 +1063,10 @@ public partial class MainWindow : Window
         double oldZoom = mapZoom;
         mapZoom = Math.Clamp(mapZoom * (args.Delta > 0 ? 1.15 : 1 / 1.15), 0.65, 3.5);
         double ratio = mapZoom / oldZoom;
-        mapPan = new Vector(cursor.X - (cursor.X - mapPan.X) * ratio,
-                            cursor.Y - (cursor.Y - mapPan.Y) * ratio);
+        mapPan = new Vector(
+            cursor.X - (cursor.X - mapPan.X) * ratio,
+            cursor.Y - (cursor.Y - mapPan.Y) * ratio);
+        ApplyMapTransform();
         args.Handled = true;
     }
 
@@ -680,155 +1091,21 @@ public partial class MainWindow : Window
         if (!isPanning || args.RightButton != System.Windows.Input.MouseButtonState.Pressed) return;
         Point current = args.GetPosition(this);
         mapPan = panOrigin + (current - panStart);
-        MapCanvas.RenderTransform = new MatrixTransform(new Matrix(mapZoom, 0, 0, mapZoom, mapPan.X, mapPan.Y));
+        ApplyMapTransform();
     }
 
-    private void DrawOccupationOverlay(int regionIndex, Point[] points, Nation nation)
-    {
-        if (nation.OccupationPercent <= 0 || nation.OccupierIndex < 0 ||
-            nation.OccupierIndex >= nations.Count || nation.OccupierIndex == regionIndex) return;
-        double share = Math.Clamp(nation.OccupationPercent, 0, 1.0);
-        Point tl = points[0], tr = points[1], br = points[2], bl = points[3];
-        Point st = new(tr.X - (tr.X - tl.X) * share, tr.Y - (tr.Y - tl.Y) * share);
-        Point sb = new(br.X - (br.X - bl.X) * share, br.Y - (br.Y - bl.Y) * share);
-        MapCanvas.Children.Add(new Polygon {
-            Points = new PointCollection { st, tr, br, sb },
-            Fill = new SolidColorBrush(nations[nation.OccupierIndex].Color),
-            Stroke = Brushes.White, StrokeThickness = 1.5, IsHitTestVisible = false,
-            ToolTip = "Захвачено: " + share.ToString("P0") + " · " + nations[nation.OccupierIndex].Name
-        });
-    }
-
-    private void DrawInfrastructure(int regionIndex, Nation nation, Point[] points, double mapWidth, double mapHeight)
-    {
-        double left = points.Min(p => p.X), right = points.Max(p => p.X);
-        double top = points.Min(p => p.Y), bottom = points.Max(p => p.Y);
-        double w = right - left, h = bottom - top;
-
-        for (int i = 0; i < Math.Min(nation.Roads, 5); i++)
-        {
-            double y = top + h * (.25 + i * .12);
-            MapCanvas.Children.Add(new Line { X1 = left + w * .12, Y1 = y,
-                X2 = right - w * .12, Y2 = y + h * .12,
-                Stroke = new SolidColorBrush(Color.FromRgb(105,92,75)), StrokeThickness = 2.5,
-                IsHitTestVisible = false });
-        }
-        for (int i = 0; i < Math.Min(nation.Academies, 5); i++)
-        {
-            double ax = left + w * (.14 + (i % 3) * .30), ay = top + h * (.17 + (i / 3) * .13);
-            DrawBuilding(ax, ay, 17, 14, Color.FromRgb(106,157,196), false);
-            AddLabel("А", ax + 8, ay + 15, 7, true);
-        }
-        for (int i = 0; i < Math.Min(nation.Factories, 5); i++)
-        {
-            double fx = left + w * (.15 + (i % 3) * .30), fy = top + h * (.35 + (i / 3) * .13);
-            DrawFactory(fx, fy);
-        }
-        for (int i = 0; i < Math.Min(nation.Schools, 12); i++)
-        {
-            double sx = left + w * (.12 + (i % 4) * .21), sy = top + h * (.55 + (i / 4) * .13);
-            DrawBuilding(sx, sy, 13, 11, Color.FromRgb(239,233,207), true);
-        }
-        if (nation.Schools > 12) AddLabel("Школ: " + nation.Schools, left + w * .5, bottom - 8, 8, true);
-        if (nation.Roads > 5) AddLabel("Дорог: " + nation.Roads, left + w * .5, bottom - 20, 8, true);
-        if (nation.Academies > 5) AddLabel("Академий: " + nation.Academies, left + w * .5, top + h * .12, 8, true);
-        if (nation.Factories > 5) AddLabel("Заводов: " + nation.Factories, left + w * .5, top + h * .30, 8, true);
-        if (nation.Ai > 0)
-        {
-            var node = new Ellipse { Width = 10, Height = 10, Fill = new SolidColorBrush(Color.FromRgb(91,205,190)),
-                Stroke = Brushes.White, StrokeThickness = 1, IsHitTestVisible = false, ToolTip = "Уровень ИИ: " + nation.Ai };
-            Canvas.SetLeft(node, left + w * .5); Canvas.SetTop(node, top + h * .08); MapCanvas.Children.Add(node);
-            AddLabel("ИИ " + nation.Ai, left + w * .5 + 6, top + h * .06, 8, true);
-        }
-        for (int neighbor = 0; neighbor < nations.Count; neighbor++)
-        {
-            if (!AreNeighbors(regionIndex, neighbor)) continue;
-            int deployed = nation.BorderTanks[neighbor];
-            if (deployed <= 0) continue;
-            double tx, ty;
-            int dx = neighbor % 4 - regionIndex % 4, dy = neighbor / 4 - regionIndex / 4;
-            if (dx < 0) { tx = left + 4; ty = top + h * .5; }
-            else if (dx > 0) { tx = right - 22; ty = top + h * .5; }
-            else if (dy < 0) { tx = left + w * .5; ty = top + 4; }
-            else { tx = left + w * .5; ty = bottom - 18; }
-            DrawTank(tx, ty, deployed);
-        }
-    }
-
-    private void DrawFactory(double x, double y)
-    {
-        DrawBuilding(x, y, 19, 15, Color.FromRgb(184,116,75), false);
-        var chimney = new Rectangle { Width = 4, Height = 10, Fill = Brushes.DimGray, IsHitTestVisible = false };
-        Canvas.SetLeft(chimney, x + 12); Canvas.SetTop(chimney, y - 8); MapCanvas.Children.Add(chimney);
-    }
-
-    private void DrawTank(double x, double y, int count)
-    {
-        var track = new Rectangle { Width = 20, Height = 8, RadiusX = 3, RadiusY = 3,
-            Fill = new SolidColorBrush(Color.FromRgb(57,75,58)), Stroke = Brushes.WhiteSmoke,
-            StrokeThickness = 1, IsHitTestVisible = false, ToolTip = "Назначено на границу: " + count };
-        var body = new Rectangle { Width = 13, Height = 6, RadiusX = 2, RadiusY = 2,
-            Fill = new SolidColorBrush(Color.FromRgb(103,132,83)), Stroke = Brushes.Black,
-            StrokeThickness = .5, IsHitTestVisible = false };
-        var barrel = new Line { X1 = x + 10, Y1 = y + 3, X2 = x + 19, Y2 = y + 3,
-            Stroke = Brushes.Black, StrokeThickness = 2, IsHitTestVisible = false };
-        Canvas.SetLeft(track, x); Canvas.SetTop(track, y + 4); Canvas.SetLeft(body, x + 3); Canvas.SetTop(body, y + 1);
-        MapCanvas.Children.Add(track); MapCanvas.Children.Add(body); MapCanvas.Children.Add(barrel);
-        AddLabel(count.ToString(), x + 10, y + 13, 8, true);
-    }
-
-    private void DrawBuilding(double x, double y, double width, double height, Color color, bool school)
-    {
-        var roof = new Polygon
-        {
-            Points = new PointCollection
-            {
-                new Point(x - 2, y + 2),
-                new Point(x + width / 2, y - 4),
-                new Point(x + width + 2, y + 2)
-            },
-            Fill = new SolidColorBrush(Color.FromRgb(65, 77, 85)),
-            IsHitTestVisible = false
-        };
-        MapCanvas.Children.Add(roof);
-
-        var building = new Rectangle
-        {
-            Width = width, Height = height,
-            Fill = new SolidColorBrush(color),
-            Stroke = new SolidColorBrush(Color.FromRgb(65, 77, 85)),
-            StrokeThickness = 1,
-            IsHitTestVisible = false,
-            ToolTip = school ? "Школа" : "Инфраструктура"
-        };
-        Canvas.SetLeft(building, x);
-        Canvas.SetTop(building, y + 2);
-        MapCanvas.Children.Add(building);
-
-        var door = new Rectangle
-        {
-            Width = 3, Height = Math.Max(4, height - 4),
-            Fill = new SolidColorBrush(Color.FromRgb(65, 77, 85)),
-            IsHitTestVisible = false
-        };
-        Canvas.SetLeft(door, x + width / 2 - 1.5);
-        Canvas.SetTop(door, y + height - 2);
-        MapCanvas.Children.Add(door);
-    }
-
-    private static Color GetReadableTextColor(Color background)
+    private static bool IsDarkColor(Color background)
     {
         double luminance = (0.2126 * background.R + 0.7152 * background.G + 0.0722 * background.B) / 255.0;
-        return luminance < 0.48 ? Color.FromRgb(255, 255, 255) : Color.FromRgb(25, 38, 48);
+        return luminance < 0.48;
     }
 
-    private void AddLabel(string value, double centerX, double y, double size, bool bold, Color? textColor = null)
+    private void AddLabel(Canvas target, string value, double centerX, double y, double size, bool bold, SolidColorBrush? textBrush = null)
     {
         var label = new TextBlock
         {
             Text = value,
-            Foreground = new SolidColorBrush(textColor ?? Color.FromRgb(28, 48, 59)),
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.White, BlurRadius = 2, ShadowDepth = 0, Opacity = 0.7 },
+            Foreground = textBrush ?? defaultLabelBrush,
             FontSize = size,
             FontWeight = bold ? FontWeights.Bold : FontWeights.Normal,
             IsHitTestVisible = false
@@ -836,7 +1113,7 @@ public partial class MainWindow : Window
         label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Canvas.SetLeft(label, centerX - label.DesiredSize.Width / 2);
         Canvas.SetTop(label, y);
-        MapCanvas.Children.Add(label);
+        target.Children.Add(label);
     }
 
     private static string Num(long value) =>
@@ -846,35 +1123,58 @@ public partial class MainWindow : Window
 
     private string FormatRegionInfo(RegionState region)
     {
-        string owner = region.Owner >= 0 ? nations[region.Owner].Name : GetIndependentStateName(region) + " · независимое государство";
+        string owner = region.Owner >= 0
+            ? nations[region.Owner].Name
+            : GetIndependentStateName(region) + " · независимое государство";
         return $"{region.Name}\n{owner}\nНаселение: {region.Population:N0} · казна: {Cash(region.Wealth)}\nРазвитие: {region.Development} · школы: {region.Schools} · дороги: {region.Roads} · академии: {region.Academies} · заводы: {region.Factories}";
+    }
+
+    private bool HasAdjacentPlayerRegion(RegionState target)
+    {
+        if (player < 0 || !regionNeighbors.TryGetValue(target.Id, out List<int>? neighbors))
+            return false;
+        foreach (int neighborId in neighbors)
+        {
+            if (regionIndexById.TryGetValue(neighborId, out int idx) &&
+                idx < regions.Count &&
+                regions[idx].Owner == player)
+                return true;
+        }
+        return false;
     }
 
     private void UpdateUi()
     {
         bool hasSelection = selected >= 0 && selected < nations.Count;
+        RegionState? activeRegion = selectedRegion >= 0 && selectedRegion < regions.Count ? regions[selectedRegion] : null;
         DevelopmentPanel.IsEnabled = hasSelection && IsPlayerControlled(selected);
-        RegionUpgradeButton.IsEnabled = selectedRegion >= 0 && selectedRegion < regions.Count &&
-            regions[selectedRegion].Owner == player;
-        RegionInfoText.Text = selectedRegion >= 0 && selectedRegion < regions.Count
-            ? FormatRegionInfo(regions[selectedRegion])
+        RegionUpgradeButton.IsEnabled = activeRegion is not null && activeRegion.Owner == player;
+        RegionInfoText.Text = activeRegion is not null
+            ? FormatRegionInfo(activeRegion)
             : $"Карта Европы · {regions.Count} регионов. Каждая нейросеть начинает с одной столицы; остальные земли — независимые микрогосударства.";
-        if (hasSelection) RefreshUpgradePanel(nations[selected]);
-        if (hasSelection) RefreshBorderControls();
-        bool canAttackRegion = selectedRegion >= 0 && selectedRegion < regions.Count &&
-            regions[selectedRegion].Owner != player &&
-            regions.Any(r => r.Owner == player && AreRegionsNeighbors(r, regions[selectedRegion]));
+
+        if (hasSelection)
+        {
+            RefreshUpgradePanel(nations[selected], activeRegion is not null && activeRegion.Owner == player ? activeRegion : null);
+            RefreshBorderControls();
+        }
+
+        bool canAttackRegion = activeRegion is not null &&
+            activeRegion.Owner != player &&
+            HasAdjacentPlayerRegion(activeRegion);
         AttackButton.IsEnabled = player >= 0 && canAttackRegion;
+
         if (!hasSelection)
         {
-            if (selectedRegion >= 0 && selectedRegion < regions.Count)
+            if (activeRegion is not null)
             {
-                RegionState region = regions[selectedRegion];
-                CountryTitle.Text = region.Owner >= 0 ? nations[region.Owner].Name : GetIndependentStateName(region);
-                SelectedInfo.Text = region.Owner >= 0
+                CountryTitle.Text = activeRegion.Owner >= 0
+                    ? nations[activeRegion.Owner].Name
+                    : GetIndependentStateName(activeRegion);
+                SelectedInfo.Text = activeRegion.Owner >= 0
                     ? "Регион государства. Для управления выбери собственную территорию."
                     : "Независимое микрогосударство. Оно самостоятельно копит средства, развивает инфраструктуру и может расширяться на соседние нейтральные регионы.";
-                BuildingsText.Text = FormatRegionInfo(region);
+                BuildingsText.Text = FormatRegionInfo(activeRegion);
             }
             else
             {
@@ -932,16 +1232,19 @@ public partial class MainWindow : Window
         long cost = GameRules.GetUpgradeCost("road", region.Development);
         Nation country = nations[player];
         if (country.Wealth < cost) { Log("В казне недостаточно средств для развития региона."); return; }
+
         country.Wealth -= cost;
-        mapNeedsRebuild = true;
-        region.Wealth = (int)Math.Min(int.MaxValue, (long)region.Wealth + 120);
+        region.Wealth = GameRules.AddClampedInt(region.Wealth, 120);
         region.Development = GameRules.IncrementClamped(region.Development);
         region.Fortification = GameRules.IncrementClamped(region.Fortification);
         region.Roads = GameRules.IncrementClamped(region.Roads);
         country.Roads = GameRules.IncrementClamped(country.Roads);
         country.Life = Math.Min(100, country.Life + 1);
+        MarkRegionInfraDirty(selectedRegion);
         Log($"{region.Name}: регион развит до уровня {region.Development} за {Cash(cost)}.");
-        UpdateUi(); DrawMap(); SaveAutosave();
+        UpdateUi();
+        ApplyIncrementalMapUpdates();
+        SaveAutosave();
     }
 
     private void Build_Click(object sender, RoutedEventArgs args)
@@ -957,11 +1260,7 @@ public partial class MainWindow : Window
         }
         Nation country = nations[player];
         RegionState region = regions[selectedRegion];
-        int level = key switch
-        {
-            "school" => region.Schools, "road" => region.Roads, "academy" => region.Academies,
-            "factory" => region.Factories, "ai" => region.Ai, "tank" => region.Troops, _ => 0
-        };
+        int level = GetBuildLevel(country, region, key);
         long cost = GameRules.GetUpgradeCost(key, level);
         if (cost == 0) return;
         if (key == "tank" && region.Factories == 0)
@@ -974,31 +1273,61 @@ public partial class MainWindow : Window
             Log($"В казне страны «{country.Name}» недостаточно средств.");
             return;
         }
+
         country.Wealth -= cost;
-        mapNeedsRebuild = true;
         switch (key)
         {
-            case "school": region.Schools++; country.Schools++; country.Education = Math.Min(100, country.Education + 2); break;
-            case "road": region.Roads++; country.Roads++; break;
-            case "academy": region.Academies++; country.Academies++; country.Coders = GameRules.AddClamped(country.Coders, 1_500, GameRules.MaxCoders); country.Education = Math.Min(100, country.Education + 3); break;
-            case "factory": region.Factories++; country.Factories++; break;
-            case "ai": region.Ai++; country.Ai++; break;
-            case "tank": region.Troops += 10; country.Tanks++; country.Troops += 10; break;
+            case "school":
+                region.Schools = GameRules.IncrementClamped(region.Schools);
+                country.Schools = GameRules.IncrementClamped(country.Schools);
+                country.Education = Math.Min(100, country.Education + 2);
+                break;
+            case "road":
+                region.Roads = GameRules.IncrementClamped(region.Roads);
+                country.Roads = GameRules.IncrementClamped(country.Roads);
+                break;
+            case "academy":
+                region.Academies = GameRules.IncrementClamped(region.Academies);
+                country.Academies = GameRules.IncrementClamped(country.Academies);
+                country.Coders = GameRules.AddClamped(country.Coders, 1_500, GameRules.MaxCoders);
+                country.Education = Math.Min(100, country.Education + 3);
+                break;
+            case "factory":
+                region.Factories = GameRules.IncrementClamped(region.Factories);
+                country.Factories = GameRules.IncrementClamped(country.Factories);
+                break;
+            case "ai":
+                region.Ai = GameRules.IncrementClamped(region.Ai);
+                country.Ai = GameRules.IncrementClamped(country.Ai);
+                break;
+            case "tank":
+                region.Troops = GameRules.AddClampedInt(region.Troops, 10, 1_000_000);
+                country.Tanks = GameRules.IncrementClamped(country.Tanks);
+                country.Troops = GameRules.AddClampedInt(country.Troops, 10, 1_000_000);
+                break;
         }
         region.Development = GameRules.IncrementClamped(region.Development);
+        MarkRegionInfraDirty(selectedRegion);
         Log($"{UpgradeName(key)} построено в регионе «{region.Name}» за {Cash(cost)}.");
         UpdateUi();
-        DrawMap();
+        ApplyIncrementalMapUpdates();
     }
 
     private void Attack_Click(object sender, RoutedEventArgs args)
     {
         if (selectedRegion < 0 || selectedRegion >= regions.Count || player < 0 || player >= nations.Count)
-        { Log("Выбери соседний регион на карте."); return; }
+        {
+            Log("Выбери соседний регион на карте.");
+            return;
+        }
         RegionState target = regions[selectedRegion];
         if (target.Owner == player) return;
-        bool adjacent = regions.Any(owned => owned.Owner == player && AreRegionsNeighbors(owned, target));
-        if (!adjacent) { Log("Захватывать можно только соседний регион."); return; }
+        if (!HasAdjacentPlayerRegion(target))
+        {
+            Log("Захватывать можно только соседний регион.");
+            return;
+        }
+
         Nation attacker = nations[player];
         int defense = target.Owner >= 0
             ? nations[target.Owner].Troops / 2 + nations[target.Owner].Ai * 8
@@ -1007,10 +1336,10 @@ public partial class MainWindow : Window
             attacker.Factories * 8 + random.Next(100);
         int defensePower = defense + random.Next(60);
         attacker.Troops = Math.Max(0, attacker.Troops - Math.Max(1, defensePower / 55));
+
         if (attackPower > defensePower)
         {
             string previous = target.Owner >= 0 ? nations[target.Owner].Name : GetIndependentStateName(target);
-            mapNeedsRebuild = true;
             target.Owner = player;
             target.IndependentStateId = target.Id;
             target.Name = nations[player].Name + " · регион " + (target.Id + 1);
@@ -1018,10 +1347,18 @@ public partial class MainWindow : Window
             target.Troops = 0;
             attacker.Wealth = GameRules.AddClamped(attacker.Wealth, 180, GameRules.MaxMoney);
             selected = player;
+            MarkRegionOwnerDirty(selectedRegion);
+            MarkRegionInfraDirty(selectedRegion);
             Log($"{target.Name} перешёл под контроль {attacker.Name}. Прежний владелец: {previous}.");
         }
-        else Log($"Регион {GetIndependentStateName(target)} удержал независимость.");
-        UpdateUi(); DrawMap(); SaveAutosave();
+        else
+        {
+            Log($"Регион {GetIndependentStateName(target)} удержал независимость.");
+        }
+
+        UpdateUi();
+        ApplyIncrementalMapUpdates();
+        SaveAutosave();
     }
 
     private void Tick()
@@ -1033,8 +1370,9 @@ public partial class MainWindow : Window
             if (year < int.MaxValue) year++;
         }
 
-        foreach (Nation country in nations)
+        for (int nationIndex = 0; nationIndex < nations.Count; nationIndex++)
         {
+            Nation country = nations[nationIndex];
             if (country.WarCooldownMonths > 0) country.WarCooldownMonths--;
             if (country.RebellionCooldownMonths > 0) country.RebellionCooldownMonths--;
             if (country.AtWar)
@@ -1054,7 +1392,6 @@ public partial class MainWindow : Window
                 country.Life = Math.Min(100, country.Life + 1);
 
             country.Wealth = GameRules.AddClamped(country.Wealth, country.Income, GameRules.MaxMoney);
-            // Autonomous countries recruit gradually from their economic base.
             if (country.Troops < 500 && country.Wealth > 500)
                 country.Troops = GameRules.IncrementClamped(country.Troops);
             if (country.Population < GameRules.MaxPopulation)
@@ -1064,10 +1401,10 @@ public partial class MainWindow : Window
             }
             double specialistGrowth = country.Population * (country.Education / 100.0) * .00008 * Math.Sqrt(Math.Max(0, country.Ai));
             long addedSpecialists = specialistGrowth >= GameRules.MaxCoders
-                ? GameRules.MaxCoders : Math.Max(0, (long)specialistGrowth);
+                ? GameRules.MaxCoders
+                : Math.Max(0, (long)specialistGrowth);
             country.Coders = GameRules.AddClamped(country.Coders, addedSpecialists, GameRules.MaxCoders);
 
-            // Rebellions are possible only during unmanaged occupation, never in an integrated puppet territory.
             if (country.OverlordIndex < 0 && country.OccupationPercent >= 0.20 && country.OccupierIndex >= 0 &&
                 country.OccupierIndex < nations.Count && country.RebellionCooldownMonths == 0)
             {
@@ -1092,8 +1429,7 @@ public partial class MainWindow : Window
                 }
             }
 
-            // Rival AI nations invest in research, industry, education and their armed forces.
-            if (country.Name != nations[player].Name && country.Wealth > 3_000 && random.NextDouble() < 0.30)
+            if (nationIndex != player && country.Wealth > 3_000 && random.NextDouble() < 0.30)
             {
                 int choice = random.Next(5);
                 if (choice == 0 && country.Ai < 25)
@@ -1126,24 +1462,49 @@ public partial class MainWindow : Window
 
         if (month % 4 == 0) RunRegionalAiTurn();
         UpdateUi();
-        DrawMap();
+        ApplyIncrementalMapUpdates();
         if (month % 4 == 0) SaveAutosave();
     }
 
     private void RunRegionalAiTurn()
     {
-        // The eight neural powers expand from their single capitals into adjacent land.
+        // Collect border candidates per faction in a single O(R * degree) pass using the neighbor cache.
+        var candidateSets = new HashSet<int>[nations.Count];
+        for (int f = 0; f < nations.Count; f++)
+            candidateSets[f] = new HashSet<int>();
+
+        for (int i = 0; i < regions.Count; i++)
+        {
+            RegionState owned = regions[i];
+            int owner = owned.Owner;
+            if (owner < 0 || owner == player || owner >= nations.Count || nations[owner].OverlordIndex >= 0)
+                continue;
+            if (!regionNeighbors.TryGetValue(owned.Id, out List<int>? neighbors)) continue;
+            HashSet<int> set = candidateSets[owner];
+            foreach (int neighborId in neighbors)
+            {
+                if (regionIndexById.TryGetValue(neighborId, out int nIdx) &&
+                    nIdx < regions.Count && regions[nIdx].Owner != owner)
+                    set.Add(nIdx);
+            }
+        }
+
         for (int faction = 0; faction < nations.Count; faction++)
         {
-            if (faction == player || nations[faction].OverlordIndex >= 0) continue;
-            var frontier = regions.Where(r => r.Owner == faction &&
-                regions.Any(other => other.Owner != faction && AreRegionsNeighbors(r, other))).ToList();
-            var candidates = regions.Where(r => r.Owner != faction &&
-                frontier.Any(owned => AreRegionsNeighbors(owned, r)))
-                .OrderBy(r => r.Owner >= 0 ? 100 + r.Development : r.Development + r.Fortification * 2)
-                .Take(6).ToList();
-            if (candidates.Count == 0) continue;
-            RegionState target = candidates[random.Next(candidates.Count)];
+            if (faction == player || nations[faction].OverlordIndex >= 0 || candidateSets[faction].Count == 0)
+                continue;
+
+            var top = candidateSets[faction]
+                .OrderBy(idx =>
+                {
+                    RegionState r = regions[idx];
+                    return r.Owner >= 0 ? 100 + r.Development : r.Development + r.Fortification * 2;
+                })
+                .Take(6)
+                .ToList();
+
+            int targetIdx = top[random.Next(top.Count)];
+            RegionState target = regions[targetIdx];
             int power = nations[faction].Ai * 3 + nations[faction].Troops / 8 +
                 nations[faction].Factories * 5 + random.Next(100);
             int resistance = target.Owner >= 0
@@ -1152,90 +1513,114 @@ public partial class MainWindow : Window
             if (power > resistance)
             {
                 string oldOwner = target.Owner >= 0 ? nations[target.Owner].Name : GetIndependentStateName(target);
-                mapNeedsRebuild = true;
                 target.Owner = faction;
                 target.IndependentStateId = target.Id;
                 target.Name = nations[faction].Name + " · регион " + (target.Id + 1);
                 target.Development = Math.Max(0, target.Development - 1);
+                MarkRegionOwnerDirty(targetIdx);
+                MarkRegionInfraDirty(targetIdx);
                 Log($"{nations[faction].Name} расширилась: захвачен регион у {oldOwner}.");
             }
         }
 
-        // Independent microstates slowly improve and occasionally absorb a neighbouring neutral province.
-        foreach (RegionState state in regions.Where(r => r.Owner < 0).ToList())
+        // Independent microstates slowly improve and occasionally absorb a neighboring neutral province.
+        for (int i = 0; i < regions.Count; i++)
         {
-            state.Wealth = Math.Min(int.MaxValue, state.Wealth + 3 + state.Development);
+            RegionState state = regions[i];
+            if (state.Owner >= 0) continue;
+
+            state.Wealth = GameRules.AddClampedInt(state.Wealth, 3 + state.Development);
             state.Population = Math.Min(100_000, state.Population + Math.Max(1, state.Population / 900));
             if (state.Wealth >= 650 && random.NextDouble() < .18)
             {
                 state.Wealth -= 450;
                 state.Development = GameRules.IncrementClamped(state.Development);
-                if (random.Next(3) == 0) state.Schools++;
-                else if (random.Next(2) == 0) state.Roads++;
-                else state.Factories++;
-                mapNeedsRebuild = true;
+                int roll = random.Next(3);
+                if (roll == 0) state.Schools = GameRules.IncrementClamped(state.Schools);
+                else if (roll == 1) state.Roads = GameRules.IncrementClamped(state.Roads);
+                else state.Factories = GameRules.IncrementClamped(state.Factories);
+                MarkRegionInfraDirty(i);
             }
             if (state.Development < 3 || state.Troops < 8 || random.NextDouble() > .035) continue;
-            RegionState? target = regions.Where(r => r.Owner < 0 && r.IndependentStateId != state.IndependentStateId &&
-                AreRegionsNeighbors(state, r)).OrderBy(r => r.Development + r.Fortification).FirstOrDefault();
-            if (target is null) continue;
-            mapNeedsRebuild = true;
-            target.IndependentStateId = state.IndependentStateId;
-            target.Name = state.Name;
-            target.Development = Math.Max(target.Development, 1);
+            if (!regionNeighbors.TryGetValue(state.Id, out List<int>? neighbors)) continue;
+
+            int bestTargetIdx = -1;
+            int bestScore = int.MaxValue;
+            foreach (int neighborId in neighbors)
+            {
+                if (!regionIndexById.TryGetValue(neighborId, out int nIdx) || nIdx >= regions.Count) continue;
+                RegionState candidate = regions[nIdx];
+                if (candidate.Owner >= 0 || candidate.IndependentStateId == state.IndependentStateId) continue;
+                int score = candidate.Development + candidate.Fortification;
+                if (score < bestScore) { bestScore = score; bestTargetIdx = nIdx; }
+            }
+            if (bestTargetIdx < 0) continue;
+
+            RegionState absorbed = regions[bestTargetIdx];
+            absorbed.IndependentStateId = state.IndependentStateId;
+            absorbed.Name = state.Name;
+            absorbed.Development = Math.Max(absorbed.Development, 1);
             state.Troops = Math.Max(1, state.Troops - 1);
+            MarkRegionInfraDirty(bestTargetIdx);
         }
     }
-
-    private static int GetUpgradeLevel(Nation country, string key) => key switch
+private static int GetBuildLevel(Nation country, RegionState? region, string key) => key switch
     {
-        "school" => country.Schools, "road" => country.Roads,
-        "academy" => country.Academies, "factory" => country.Factories,
-        "ai" => country.Ai, "tank" => country.Tanks, _ => 0
+        "school" => region?.Schools ?? country.Schools,
+        "road" => region?.Roads ?? country.Roads,
+        "academy" => region?.Academies ?? country.Academies,
+        "factory" => region?.Factories ?? country.Factories,
+        "ai" => region?.Ai ?? country.Ai,
+        "tank" => country.Tanks,
+        _ => 0
     };
 
     private static string UpgradeName(string key) => key switch
     {
-        "school" => "Школа", "road" => "Дороги", "academy" => "Академия",
-        "factory" => "Завод", "ai" => "ИИ", "tank" => "Техника", _ => key
+        "school" => "Школа",
+        "road" => "Дороги",
+        "academy" => "Академия",
+        "factory" => "Завод",
+        "ai" => "ИИ",
+        "tank" => "Техника",
+        _ => key
     };
 
-    private static string UpgradeEffect(Nation country, string key)
+    private static string UpgradeEffect(Nation country, string key) => key switch
     {
-        int next = GetUpgradeLevel(country, key);
-        return key switch
-        {
-            "school" => $"Образование +{Math.Min(2, 100 - country.Education)} п.п.; доход +15 $/мес.; содержание −8 $/мес.",
-            "road" => "Доход +35 $/мес.; содержание −10 $/мес.",
-            "academy" => "Специалисты +1 500; образование +3 п.п.; доход +55 $/мес.; содержание −20 $/мес.",
-            "factory" => "Доход +90 $/мес.; содержание −35 $/мес.; открывает производство техники.",
-            "ai" => "ИИ +1 уровень; доход +35 $/мес.; содержание −20 $/мес.; рост специалистов ускоряется с убывающей отдачей.",
-            "tank" => "Техника +1; содержание −8 $/мес.; повышает силу армии.",
-            _ => "Нет описания."
-        };
-    }
+        "school" => $"Образование +{Math.Min(2, 100 - country.Education)} п.п.; доход +15 $/мес.; содержание −8 $/мес.",
+        "road" => "Доход +35 $/мес.; содержание −10 $/мес.",
+        "academy" => "Специалисты +1 500; образование +3 п.п.; доход +55 $/мес.; содержание −20 $/мес.",
+        "factory" => "Доход +90 $/мес.; содержание −35 $/мес.; открывает производство техники.",
+        "ai" => "ИИ +1 уровень; доход +35 $/мес.; содержание −20 $/мес.; рост специалистов ускоряется с убывающей отдачей.",
+        "tank" => "Техника +1; содержание −8 $/мес.; повышает силу армии.",
+        _ => "Нет описания."
+    };
 
-    private static string UpgradeDescription(string key, Nation country)
+    private static string UpgradeDescription(string key, Nation country, RegionState? region)
     {
         if (string.IsNullOrWhiteSpace(key)) return "";
-        int level = GetUpgradeLevel(country, key);
+        int level = GetBuildLevel(country, region, key);
         long cost = GameRules.GetUpgradeCost(key, level);
         return $"{UpgradeName(key)} · уровень {level} → {level + 1}\nЦена: {Cash(cost)} долларов\nЭффект: {UpgradeEffect(country, key)}";
     }
 
-    private void RefreshUpgradePanel(Nation country)
+    private void RefreshUpgradePanel(Nation country, RegionState? region)
     {
         string[] keys = { "school", "road", "academy", "factory", "ai", "tank" };
         foreach (Button button in DevelopmentPanel.Children.OfType<Button>())
         {
             string key = button.Tag?.ToString() ?? "";
-            int level = GetUpgradeLevel(country, key);
+            int level = GetBuildLevel(country, region, key);
             long cost = GameRules.GetUpgradeCost(key, level);
             button.Content = $"{UpgradeName(key)} · {Cash(cost)}";
-            button.ToolTip = UpgradeDescription(key, country);
+            button.ToolTip = UpgradeDescription(key, country, region);
         }
         BuildDetailsText.Text = string.Join("\n", keys.Select(key =>
-            $"{UpgradeName(key)} ур. {GetUpgradeLevel(country, key)} → {GetUpgradeLevel(country, key) + 1}: {Cash(GameRules.GetUpgradeCost(key, GetUpgradeLevel(country, key)))} · {UpgradeEffect(country, key)}"));
+        {
+            int level = GetBuildLevel(country, region, key);
+            return $"{UpgradeName(key)} ур. {level} → {level + 1}: {Cash(GameRules.GetUpgradeCost(key, level))} · {UpgradeEffect(country, key)}";
+        }));
     }
 
     private sealed class BackupData
@@ -1277,27 +1662,60 @@ public partial class MainWindow : Window
     }
 
     private static readonly JsonSerializerOptions BackupJsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions AutosaveJsonOptions = new() { WriteIndented = false };
 
     private BackupData CreateBackupSnapshot()
     {
         return new BackupData
         {
-            Player = player, Selected = selected, Month = month, Year = year, Paused = paused,
+            Player = player,
+            Selected = selected,
+            Month = month,
+            Year = year,
+            Paused = paused,
             Nations = nations.Select(n => new NationBackup
             {
-                Name = n.Name, Population = n.Population, Coders = n.Coders,
-                Education = n.Education, Life = n.Life, Wealth = n.Wealth, Ai = n.Ai,
-                Schools = n.Schools, Roads = n.Roads, Academies = n.Academies,
-                Factories = n.Factories, Tanks = n.Tanks, Troops = n.Troops, AtWar = n.AtWar,
-                OccupationPercent = n.OccupationPercent, OccupierIndex = n.OccupierIndex,
-                WarCooldownMonths = n.WarCooldownMonths, RebellionCooldownMonths = n.RebellionCooldownMonths,
-                OverlordIndex = n.OverlordIndex, BorderTanks = n.BorderTanks.ToArray()
+                Name = n.Name,
+                Population = n.Population,
+                Coders = n.Coders,
+                Education = n.Education,
+                Life = n.Life,
+                Wealth = n.Wealth,
+                Ai = n.Ai,
+                Schools = n.Schools,
+                Roads = n.Roads,
+                Academies = n.Academies,
+                Factories = n.Factories,
+                Tanks = n.Tanks,
+                Troops = n.Troops,
+                AtWar = n.AtWar,
+                OccupationPercent = n.OccupationPercent,
+                OccupierIndex = n.OccupierIndex,
+                WarCooldownMonths = n.WarCooldownMonths,
+                RebellionCooldownMonths = n.RebellionCooldownMonths,
+                OverlordIndex = n.OverlordIndex,
+                BorderTanks = n.BorderTanks.ToArray()
             }).ToList(),
-            Regions = regions.Select(r => new RegionState { Id = r.Id, Owner = r.Owner,
-                IndependentStateId = r.IndependentStateId, Name = r.Name, X = r.X, Y = r.Y,
-                IsCapital = r.IsCapital, Development = r.Development, Fortification = r.Fortification,
-                Schools = r.Schools, Roads = r.Roads, Academies = r.Academies, Factories = r.Factories,
-                Ai = r.Ai, Population = r.Population, Wealth = r.Wealth, Troops = r.Troops }).ToList(),
+            Regions = regions.Select(r => new RegionState
+            {
+                Id = r.Id,
+                Owner = r.Owner,
+                IndependentStateId = r.IndependentStateId,
+                Name = r.Name,
+                X = r.X,
+                Y = r.Y,
+                IsCapital = r.IsCapital,
+                Development = r.Development,
+                Fortification = r.Fortification,
+                Schools = r.Schools,
+                Roads = r.Roads,
+                Academies = r.Academies,
+                Factories = r.Factories,
+                Ai = r.Ai,
+                Population = r.Population,
+                Wealth = r.Wealth,
+                Troops = r.Troops
+            }).ToList(),
             Events = EventList.Items.Cast<object>().Select(item => item.ToString() ?? "").Take(25).ToList()
         };
     }
@@ -1305,19 +1723,162 @@ public partial class MainWindow : Window
     private void SaveAutosave()
     {
         if (restoringAutosave || player < 0 || player >= nations.Count) return;
-        try
+        BackupData snapshot = CreateBackupSnapshot();
+        string path = AutosavePath;
+        long sequence = Interlocked.Increment(ref autosaveSequence);
+        _ = Task.Run(() => WriteAutosaveFile(path, snapshot, sequence));
+    }
+
+    private void SaveAutosaveSync()
+    {
+        if (restoringAutosave || player < 0 || player >= nations.Count) return;
+        long sequence = Interlocked.Increment(ref autosaveSequence);
+        WriteAutosaveFile(AutosavePath, CreateBackupSnapshot(), sequence);
+    }
+
+    private void WriteAutosaveFile(string path, BackupData snapshot, long sequence)
+    {
+        lock (autosaveLock)
         {
-            string? directory = System.IO.Path.GetDirectoryName(AutosavePath);
-            if (string.IsNullOrEmpty(directory)) return;
-            Directory.CreateDirectory(directory);
-            string temporary = AutosavePath + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(CreateBackupSnapshot(), BackupJsonOptions));
-            File.Move(temporary, AutosavePath, true);
+            string? temporary = null;
+            try
+            {
+                // A delayed background task must never replace a newer snapshot.
+                if (sequence != Volatile.Read(ref autosaveSequence)) return;
+                string? directory = System.IO.Path.GetDirectoryName(path);
+                if (string.IsNullOrEmpty(directory)) return;
+                Directory.CreateDirectory(directory);
+                temporary = path + "." + sequence.ToString(CultureInfo.InvariantCulture) + ".tmp";
+                File.WriteAllText(temporary, JsonSerializer.Serialize(snapshot, AutosaveJsonOptions));
+                if (sequence != Volatile.Read(ref autosaveSequence)) return;
+                File.Move(temporary, path, true);
+                temporary = null;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("NEXUS autosave failed: " + ex);
+            }
+            finally
+            {
+                if (temporary is not null)
+                {
+                    try { if (File.Exists(temporary)) File.Delete(temporary); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine("NEXUS autosave temp cleanup failed: " + ex.Message); }
+                }
+            }
         }
-        catch (Exception ex)
+    }
+
+    private static BackupData ReadAndValidateBackup(string path)
+    {
+        var fileInfo = new FileInfo(path);
+        if (!fileInfo.Exists || fileInfo.Length > MaxBackupFileSizeBytes)
+            throw new InvalidDataException("Файл сохранения отсутствует или превышает допустимый размер (10 МБ).");
+
+        BackupData? backup = JsonSerializer.Deserialize<BackupData>(File.ReadAllText(path));
+        if (backup is null || backup.FormatVersion != 1 || backup.Nations.Count != 8 ||
+            backup.Player < 0 || backup.Player >= backup.Nations.Count ||
+            backup.Nations.Select(n => n.Name).Distinct(StringComparer.Ordinal).Count() != 8 ||
+            backup.Nations.Any(n => string.IsNullOrWhiteSpace(n.Name) || n.Population < 0 || n.Coders < 0 || n.Wealth < 0))
+            throw new InvalidDataException("Файл не является корректной резервной копией NEXUS.");
+
+        return backup;
+    }
+
+    private void ApplyBackupData(BackupData backup)
+    {
+        bool hasValidSavedRegions = backup.MapVersion == 2 && backup.Regions is { Count: >= 200 };
+        CreateInitialNations(generateRegions: !hasValidSavedRegions);
+
+        foreach (NationBackup saved in backup.Nations)
         {
-            System.Diagnostics.Debug.WriteLine("NEXUS autosave failed: " + ex);
+            Nation? nation = nations.FirstOrDefault(n => n.Name == saved.Name);
+            if (nation is null) throw new InvalidDataException("В сохранении обнаружена неизвестная страна.");
+            int selfIndex = nations.IndexOf(nation);
+            nation.Population = Math.Clamp(saved.Population, 0, GameRules.MaxPopulation);
+            nation.Coders = Math.Clamp(saved.Coders, 0, GameRules.MaxCoders);
+            nation.Education = Math.Clamp(saved.Education, 0, 100);
+            nation.Life = Math.Clamp(saved.Life, 0, 100);
+            nation.Wealth = Math.Clamp(saved.Wealth, 0, GameRules.MaxMoney);
+            nation.Ai = Math.Clamp(saved.Ai, 0, 100_000);
+            nation.Schools = Math.Clamp(saved.Schools, 0, 100_000);
+            nation.Roads = Math.Clamp(saved.Roads, 0, 100_000);
+            nation.Academies = Math.Clamp(saved.Academies, 0, 100_000);
+            nation.Factories = Math.Clamp(saved.Factories, 0, 100_000);
+            nation.Tanks = Math.Clamp(saved.Tanks, 0, 100_000);
+            nation.Troops = Math.Clamp(saved.Troops, 0, 1_000_000);
+            nation.AtWar = saved.AtWar;
+            nation.OccupationPercent = double.IsFinite(saved.OccupationPercent)
+                ? Math.Clamp(saved.OccupationPercent, 0, 1)
+                : 0;
+            nation.OccupierIndex = saved.OccupierIndex >= 0 && saved.OccupierIndex < nations.Count
+                ? saved.OccupierIndex
+                : -1;
+            nation.WarCooldownMonths = Math.Clamp(saved.WarCooldownMonths, 0, 120);
+            nation.RebellionCooldownMonths = Math.Clamp(saved.RebellionCooldownMonths, 0, 120);
+            nation.OverlordIndex = saved.OverlordIndex >= 0 && saved.OverlordIndex < nations.Count && saved.OverlordIndex != selfIndex
+                ? saved.OverlordIndex
+                : -1;
+            nation.BorderTanks = (saved.BorderTanks ?? Array.Empty<int>()).Take(8)
+                .Select(v => Math.Clamp(v, 0, 1_000_000))
+                .Concat(Enumerable.Repeat(0, 8)).Take(8).ToArray();
         }
+
+        if (hasValidSavedRegions)
+        {
+            var seenIds = new HashSet<int>();
+            var validatedRegions = new List<RegionState>(Math.Min(MaxRegionsCount, backup.Regions.Count));
+            foreach (RegionState r in backup.Regions.OrderBy(r => r.Id))
+            {
+                if (validatedRegions.Count >= MaxRegionsCount) break;
+                if (r.Id < 0 || !seenIds.Add(r.Id)) continue;
+                if (r.Owner < -1 || r.Owner >= nations.Count) continue;
+                if (!double.IsFinite(r.X) || !double.IsFinite(r.Y) || r.X is < 0 or > 1 || r.Y is < 0 or > 1) continue;
+                validatedRegions.Add(new RegionState
+                {
+                    Id = r.Id,
+                    Owner = r.Owner,
+                    IndependentStateId = r.IndependentStateId >= 0 ? r.IndependentStateId : r.Id,
+                    Name = string.IsNullOrWhiteSpace(r.Name) ? $"Регион {r.Id + 1}" : r.Name,
+                    X = r.X,
+                    Y = r.Y,
+                    IsCapital = r.IsCapital,
+                    Development = Math.Clamp(r.Development, 0, 100_000),
+                    Fortification = Math.Clamp(r.Fortification, 0, 100_000),
+                    Schools = Math.Clamp(r.Schools, 0, 100_000),
+                    Roads = Math.Clamp(r.Roads, 0, 100_000),
+                    Academies = Math.Clamp(r.Academies, 0, 100_000),
+                    Factories = Math.Clamp(r.Factories, 0, 100_000),
+                    Ai = Math.Clamp(r.Ai, 0, 100_000),
+                    Population = Math.Clamp(r.Population, 0, 10_000_000),
+                    Wealth = Math.Clamp(r.Wealth, 0, int.MaxValue),
+                    Troops = Math.Clamp(r.Troops, 0, 1_000_000)
+                });
+            }
+
+            if (validatedRegions.Count >= 200)
+            {
+                regions.Clear();
+                regions.AddRange(validatedRegions);
+                RebuildRegionIndexCache();
+                BuildRegionCells();
+                BuildRegionNeighborCache();
+            }
+            else
+            {
+                GenerateRegions();
+            }
+        }
+
+        player = backup.Player;
+        selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;
+        selectedRegion = -1;
+        lastBorderRefreshSelected = -2;
+        month = Math.Clamp(backup.Month, 1, 12);
+        year = Math.Clamp(backup.Year, 1, int.MaxValue);
+        EventList.Items.Clear();
+        foreach (string entry in backup.Events.Take(25)) EventList.Items.Add(entry);
+        mapGeometryNeedsRebuild = true;
     }
 
     private bool TryLoadAutosave()
@@ -1325,67 +1886,9 @@ public partial class MainWindow : Window
         if (!File.Exists(AutosavePath)) return false;
         try
         {
-            BackupData? backup = JsonSerializer.Deserialize<BackupData>(File.ReadAllText(AutosavePath));
-            if (backup is null || backup.FormatVersion != 1 || backup.Nations.Count != 8 ||
-                backup.Player < 0 || backup.Player >= backup.Nations.Count ||
-                backup.Nations.Select(n => n.Name).Distinct(StringComparer.Ordinal).Count() != 8 ||
-                backup.Nations.Any(n => string.IsNullOrWhiteSpace(n.Name) || n.Population < 0 || n.Coders < 0 || n.Wealth < 0))
-                throw new InvalidDataException("Автосохранение имеет неверный формат.");
-
             restoringAutosave = true;
-            CreateInitialNations();
-            if (backup.MapVersion == 2 && backup.Regions is { Count: >= 200 })
-            {
-                regions.Clear();
-                regions.AddRange(backup.Regions.Where(r => r.Id >= 0 && r.Owner >= -1 && r.Owner < nations.Count)
-                    .OrderBy(r => r.Id).Take(1200));
-                BuildRegionCells();
-                BuildRegionNeighborCache();
-                mapNeedsRebuild = true;
-            }
-            foreach (NationBackup saved in backup.Nations)
-            {
-                Nation? nation = nations.FirstOrDefault(n => n.Name == saved.Name);
-                if (nation is null) throw new InvalidDataException("В автосохранении обнаружена неизвестная страна.");
-                nation.Population = Math.Clamp(saved.Population, 0, GameRules.MaxPopulation);
-                nation.Coders = Math.Clamp(saved.Coders, 0, GameRules.MaxCoders);
-                nation.Education = Math.Clamp(saved.Education, 0, 100);
-                nation.Life = Math.Clamp(saved.Life, 0, 100);
-                nation.Wealth = Math.Clamp(saved.Wealth, 0, GameRules.MaxMoney);
-                nation.Ai = Math.Clamp(saved.Ai, 0, 100_000);
-                nation.Schools = Math.Clamp(saved.Schools, 0, 100_000);
-                nation.Roads = Math.Clamp(saved.Roads, 0, 100_000);
-                nation.Academies = Math.Clamp(saved.Academies, 0, 100_000);
-                nation.Factories = Math.Clamp(saved.Factories, 0, 100_000);
-                nation.Tanks = Math.Clamp(saved.Tanks, 0, 100_000);
-                nation.Troops = Math.Clamp(saved.Troops, 0, 1_000_000);
-                nation.AtWar = saved.AtWar;
-                nation.OccupationPercent = Math.Clamp(saved.OccupationPercent, 0, 1);
-                nation.OccupierIndex = saved.OccupierIndex >= 0 && saved.OccupierIndex < nations.Count ? saved.OccupierIndex : -1;
-                nation.WarCooldownMonths = Math.Clamp(saved.WarCooldownMonths, 0, 120);
-                nation.RebellionCooldownMonths = Math.Clamp(saved.RebellionCooldownMonths, 0, 120);
-                nation.OverlordIndex = saved.OverlordIndex >= 0 && saved.OverlordIndex < nations.Count &&
-                    saved.OverlordIndex != nations.IndexOf(nation) ? saved.OverlordIndex : -1;
-                nation.BorderTanks = (saved.BorderTanks ?? Array.Empty<int>()).Take(8)
-                    .Select(v => Math.Clamp(v, 0, 1_000_000))
-                    .Concat(Enumerable.Repeat(0, 8)).Take(8).ToArray();
-            }
-            if (backup.MapVersion == 2 && backup.Regions is { Count: >= 200 })
-            {
-                regions.Clear();
-                regions.AddRange(backup.Regions.Where(r => r.Id >= 0 && r.Owner >= -1 && r.Owner < nations.Count &&
-                    double.IsFinite(r.X) && double.IsFinite(r.Y) && r.X is >= 0 and <= 1 && r.Y is >= 0 and <= 1)
-                    .OrderBy(r => r.Id).Take(1200));
-                BuildRegionCells();
-                mapNeedsRebuild = true;
-            }
-            player = backup.Player;
-            selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;
-            selectedRegion = -1;
-            month = Math.Clamp(backup.Month, 1, 12);
-            year = Math.Clamp(backup.Year, 1, int.MaxValue);
-            EventList.Items.Clear();
-            foreach (string entry in backup.Events.Take(25)) EventList.Items.Add(entry);
+            BackupData backup = ReadAndValidateBackup(AutosavePath);
+            ApplyBackupData(backup);
             return true;
         }
         catch (Exception ex)
@@ -1410,7 +1913,10 @@ public partial class MainWindow : Window
             Log("Создан бэкап: " + System.IO.Path.GetFileName(path));
             OpenBackupManager(path);
         }
-        catch (Exception ex) { MessageBox.Show(this, "Не удалось создать бэкап:\\n" + ex.Message, "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Не удалось создать бэкап:\n" + ex.Message, "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private List<BackupListItem> GetBackupItems()
@@ -1424,17 +1930,40 @@ public partial class MainWindow : Window
     private void OpenBackupManager(string? preselectPath = null)
     {
         Directory.CreateDirectory(BackupFolder);
-        var dialog = new Window { Title = "Резервные копии NEXUS", Width = 620, Height = 470, MinWidth = 520, MinHeight = 380,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this, ResizeMode = ResizeMode.CanResize,
-            Background = new SolidColorBrush(Color.FromRgb(19,31,43)), Foreground = Brushes.White };
+        var dialog = new Window
+        {
+            Title = "Резервные копии NEXUS",
+            Width = 620,
+            Height = 470,
+            MinWidth = 520,
+            MinHeight = 380,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.CanResize,
+            Background = new SolidColorBrush(Color.FromRgb(19, 31, 43)),
+            Foreground = Brushes.White
+        };
         var root = new DockPanel { Margin = new Thickness(18) };
-        var heading = new StackPanel { Margin = new Thickness(0,0,0,12) };
+        var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
         heading.Children.Add(new TextBlock { Text = "Мои миры и резервные копии", FontSize = 21, FontWeight = FontWeights.Bold });
-        heading.Children.Add(new TextBlock { Text = "Выбери сохранение, чтобы продолжить с него. Ненужные копии можно удалить.",
-            Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,5,0,0) });
-        DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
-        var list = new ListBox { Background = new SolidColorBrush(Color.FromRgb(29,45,59)), Foreground = Brushes.White,
-            BorderThickness = new Thickness(0), Padding = new Thickness(8), Margin = new Thickness(0,0,0,12), FontSize = 13 };
+        heading.Children.Add(new TextBlock
+        {
+            Text = "Выбери сохранение, чтобы продолжить с него. Ненужные копии можно удалить.",
+            Foreground = Brushes.LightGray,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 5, 0, 0)
+        });
+        DockPanel.SetDock(heading, Dock.Top);
+        root.Children.Add(heading);
+        var list = new ListBox
+        {
+            Background = new SolidColorBrush(Color.FromRgb(29, 45, 59)),
+            Foreground = Brushes.White,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(8),
+            Margin = new Thickness(0, 0, 0, 12),
+            FontSize = 13
+        };
         void RefreshList()
         {
             list.ItemsSource = GetBackupItems();
@@ -1442,50 +1971,81 @@ public partial class MainWindow : Window
                 list.SelectedItem = list.Items.Cast<BackupListItem>().FirstOrDefault(x => string.Equals(x.Path, preselectPath, StringComparison.OrdinalIgnoreCase));
             if (list.SelectedIndex < 0 && list.Items.Count > 0) list.SelectedIndex = 0;
         }
-        RefreshList(); root.Children.Add(list);
+        RefreshList();
+        root.Children.Add(list);
         var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        DockPanel.SetDock(buttons, Dock.Bottom); root.Children.Add(buttons);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        root.Children.Add(buttons);
         Button MakeButton(string label, Color color)
         {
-            var button = new Button { Content = label, Padding = new Thickness(13,9,13,9), Margin = new Thickness(4),
-                Background = new SolidColorBrush(color), Foreground = Brushes.White, MinWidth = 95 };
-            buttons.Children.Add(button); return button;
+            var button = new Button
+            {
+                Content = label,
+                Padding = new Thickness(13, 9, 13, 9),
+                Margin = new Thickness(4),
+                Background = new SolidColorBrush(color),
+                Foreground = Brushes.White,
+                MinWidth = 95
+            };
+            buttons.Children.Add(button);
+            return button;
         }
-        var save = MakeButton("Создать бэкап", Color.FromRgb(39,118,95));
-        var load = MakeButton("Загрузить", Color.FromRgb(54,86,109));
-        var delete = MakeButton("Удалить", Color.FromRgb(113,61,69));
-        var fresh = MakeButton("Новый мир", Color.FromRgb(91,83,139));
-        var close = MakeButton("Закрыть", Color.FromRgb(60,70,80));
+        var save = MakeButton("Создать бэкап", Color.FromRgb(39, 118, 95));
+        var load = MakeButton("Загрузить", Color.FromRgb(54, 86, 109));
+        var delete = MakeButton("Удалить", Color.FromRgb(113, 61, 69));
+        var fresh = MakeButton("Новый мир", Color.FromRgb(91, 83, 139));
+        var close = MakeButton("Закрыть", Color.FromRgb(60, 70, 80));
         load.IsEnabled = delete.IsEnabled = list.SelectedItem is not null;
         list.SelectionChanged += (_, _) => load.IsEnabled = delete.IsEnabled = list.SelectedItem is not null;
         save.Click += (_, _) =>
         {
             if (player < 0 || player >= nations.Count) return;
-            string path = System.IO.Path.Combine(BackupFolder, $"NEXUS-{nations[player].Name}-{DateTime.Now:yyyyMMdd-HHmmss-fff}.json");
-            File.WriteAllText(path, JsonSerializer.Serialize(CreateBackupSnapshot(), BackupJsonOptions));
-            preselectPath = path; RefreshList(); Log("Создан бэкап: " + System.IO.Path.GetFileName(path));
+            try
+            {
+                string path = System.IO.Path.Combine(BackupFolder, $"NEXUS-{nations[player].Name}-{DateTime.Now:yyyyMMdd-HHmmss-fff}.json");
+                File.WriteAllText(path, JsonSerializer.Serialize(CreateBackupSnapshot(), BackupJsonOptions));
+                preselectPath = path;
+                RefreshList();
+                Log("Создан бэкап: " + System.IO.Path.GetFileName(path));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(dialog, "Не удалось создать бэкап:\n" + ex.Message, "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         };
         load.Click += (_, _) =>
         {
             if (list.SelectedItem is not BackupListItem item) return;
             try { RestoreBackupFromFile(item.Path); dialog.DialogResult = true; dialog.Close(); }
-            catch (Exception ex) { MessageBox.Show(dialog, "Не удалось загрузить бэкап:\\n" + ex.Message, "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Error); }
+            catch (Exception ex) { MessageBox.Show(dialog, "Не удалось загрузить бэкап:\n" + ex.Message, "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Error); }
         };
         delete.Click += (_, _) =>
         {
             if (list.SelectedItem is not BackupListItem item) return;
             if (MessageBox.Show(dialog, $"Удалить копию «{item.Name}»? Это действие нельзя отменить.", "Удаление бэкапа",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            File.Delete(item.Path); preselectPath = null; RefreshList();
+            try
+            {
+                File.Delete(item.Path);
+                preselectPath = null;
+                RefreshList();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(dialog, "Не удалось удалить бэкап:\n" + ex.Message, "Ошибка удаления", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         };
         fresh.Click += (_, _) =>
         {
             if (MessageBox.Show(dialog, "Создать новый мир? Текущая кампания будет заменена, но ручные бэкапы останутся.",
                 "Новая игра", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            dialog.Tag = "new-world"; dialog.DialogResult = true; dialog.Close();
+            dialog.Tag = "new-world";
+            dialog.DialogResult = true;
+            dialog.Close();
         };
         close.Click += (_, _) => dialog.Close();
-        dialog.Content = root; dialog.ShowDialog();
+        dialog.Content = root;
+        dialog.ShowDialog();
         if (Equals(dialog.Tag, "new-world")) NewGame_Click(this, new RoutedEventArgs());
     }
 
@@ -1493,52 +2053,15 @@ public partial class MainWindow : Window
 
     private void RestoreBackupFromFile(string path)
     {
-        BackupData? backup = JsonSerializer.Deserialize<BackupData>(File.ReadAllText(path));
-        if (backup is null || backup.FormatVersion != 1 || backup.Nations.Count != 8 || backup.Player < 0 ||
-            backup.Player >= backup.Nations.Count || backup.Nations.Select(n => n.Name).Distinct(StringComparer.Ordinal).Count() != 8 ||
-            backup.Nations.Any(n => string.IsNullOrWhiteSpace(n.Name) || n.Population < 0 || n.Coders < 0 || n.Wealth < 0))
-            throw new InvalidDataException("Файл не является корректной резервной копией NEXUS.");
-
-        timer.Stop(); paused = true; CreateInitialNations();
-        foreach (NationBackup saved in backup.Nations)
-        {
-            Nation? nation = nations.FirstOrDefault(n => n.Name == saved.Name);
-            if (nation is null) throw new InvalidDataException("В резервной копии найдено неизвестное государство.");
-            nation.Population = Math.Clamp(saved.Population, 0, GameRules.MaxPopulation);
-            nation.Coders = Math.Clamp(saved.Coders, 0, GameRules.MaxCoders);
-            nation.Education = Math.Clamp(saved.Education, 0, 100);
-            nation.Life = Math.Clamp(saved.Life, 0, 100);
-            nation.Wealth = Math.Clamp(saved.Wealth, 0, GameRules.MaxMoney);
-            nation.Ai = Math.Clamp(saved.Ai, 0, 100_000);
-            nation.Schools = Math.Clamp(saved.Schools, 0, 100_000);
-            nation.Roads = Math.Clamp(saved.Roads, 0, 100_000);
-            nation.Academies = Math.Clamp(saved.Academies, 0, 100_000);
-            nation.Factories = Math.Clamp(saved.Factories, 0, 100_000);
-            nation.Tanks = Math.Clamp(saved.Tanks, 0, 100_000);
-            nation.Troops = Math.Clamp(saved.Troops, 0, 1_000_000);
-            nation.AtWar = saved.AtWar;
-            nation.OccupationPercent = Math.Clamp(saved.OccupationPercent, 0, 1);
-            nation.OccupierIndex = saved.OccupierIndex >= 0 && saved.OccupierIndex < nations.Count ? saved.OccupierIndex : -1;
-            nation.WarCooldownMonths = Math.Clamp(saved.WarCooldownMonths, 0, 120);
-            nation.RebellionCooldownMonths = Math.Clamp(saved.RebellionCooldownMonths, 0, 120);
-            nation.OverlordIndex = saved.OverlordIndex >= 0 && saved.OverlordIndex < nations.Count && saved.OverlordIndex != nations.IndexOf(nation) ? saved.OverlordIndex : -1;
-            nation.BorderTanks = (saved.BorderTanks ?? Array.Empty<int>()).Take(8).Select(v => Math.Clamp(v, 0, 1_000_000))
-                .Concat(Enumerable.Repeat(0, 8)).Take(8).ToArray();
-        }
-        if (backup.MapVersion == 2 && backup.Regions is { Count: >= 200 })
-        {
-            regions.Clear();
-            regions.AddRange(backup.Regions.Where(r => r.Id >= 0 && r.Owner >= -1 && r.Owner < nations.Count &&
-                double.IsFinite(r.X) && double.IsFinite(r.Y) && r.X is >= 0 and <= 1 && r.Y is >= 0 and <= 1)
-                .OrderBy(r => r.Id).Take(1200));
-            BuildRegionCells();
-            BuildRegionNeighborCache();
-        }
-        player = backup.Player; selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;
-        selectedRegion = -1; month = Math.Clamp(backup.Month, 1, 12); year = Math.Clamp(backup.Year, 1, int.MaxValue);
-        EventList.Items.Clear(); foreach (string entry in backup.Events.Take(25)) EventList.Items.Add(entry);
-        mapNeedsRebuild = true; PauseButton.Content = "Продолжить";
-        UpdateUi(); DrawMap(); SaveAutosave(); Log("Кампания восстановлена из резервной копии.");
+        BackupData backup = ReadAndValidateBackup(path);
+        timer.Stop();
+        paused = true;
+        ApplyBackupData(backup);
+        PauseButton.Content = "Продолжить";
+        UpdateUi();
+        DrawMap();
+        SaveAutosave();
+        Log("Кампания восстановлена из резервной копии.");
     }
 
     private void Pause_Click(object sender, RoutedEventArgs args)
@@ -1554,33 +2077,42 @@ public partial class MainWindow : Window
         timer.Stop();
         var dialog = new Window
         {
-            Title = "Выбор государства", Width = 470, Height = 340,
+            Title = "Выбор государства",
+            Width = 470,
+            Height = 340,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Owner = this, ResizeMode = ResizeMode.NoResize,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
             Background = new SolidColorBrush(Color.FromRgb(23, 38, 52)),
             Foreground = Brushes.White
         };
         var panel = new StackPanel { Margin = new Thickness(18) };
         panel.Children.Add(new TextBlock
         {
-            Text = "Выбери стартовую нейросеть", FontSize = 22,
-            FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 12)
+            Text = "Выбери стартовую нейросеть",
+            FontSize = 22,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(0, 0, 0, 12)
         });
         var chooser = new ComboBox
         {
             ItemsSource = nations.Select(n => n.Name).ToList(),
-            SelectedIndex = 0, Padding = new Thickness(8), FontSize = 15
+            SelectedIndex = 0,
+            Padding = new Thickness(8),
+            FontSize = 15
         };
         panel.Children.Add(chooser);
         panel.Children.Add(new TextBlock
         {
             Text = "Выбери стартовую нейросеть. Другие страны можно изучать и атаковать, но управлять можно только выбранной страной.",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 20),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 12, 0, 20),
             Foreground = Brushes.LightGray
         });
         var startButton = new Button
         {
-            Content = "Начать игру", Padding = new Thickness(16, 10, 16, 10),
+            Content = "Начать игру",
+            Padding = new Thickness(16, 10, 16, 10),
             Background = new SolidColorBrush(Color.FromRgb(39, 118, 95))
         };
         startButton.Click += (_, _) =>
@@ -1590,7 +2122,11 @@ public partial class MainWindow : Window
             CreateInitialNations();
             player = chosenPlayer;
             selected = chosenPlayer;
-            month = 1; year = 1; paused = false;
+            selectedRegion = -1;
+            lastBorderRefreshSelected = -2;
+            month = 1;
+            year = 1;
+            paused = false;
             EventList.Items.Clear();
             timer.Start();
             dialog.DialogResult = true;
@@ -1606,8 +2142,6 @@ public partial class MainWindow : Window
         bool? result = dialog.ShowDialog();
         if (result != true && player < 0)
         {
-            // Closing the first-run chooser exits the application cleanly; it cannot leave
-            // an invisible modal owner that appears frozen on the next launch.
             Close();
             return;
         }
