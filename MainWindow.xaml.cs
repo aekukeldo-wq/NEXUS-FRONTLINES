@@ -214,6 +214,7 @@ public partial class MainWindow : Window
     private readonly SolidColorBrush borderStrokeBrush = Freeze(new SolidColorBrush(Color.FromRgb(43, 61, 69)));
     private readonly SolidColorBrush neutralFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(178, 184, 176)));
     private readonly SolidColorBrush schoolFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(239, 233, 207)));
+    private readonly SolidColorBrush schoolWindowBrush = Freeze(new SolidColorBrush(Color.FromRgb(133, 190, 225)));
     private readonly SolidColorBrush academyFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(106, 157, 196)));
     private readonly SolidColorBrush factoryFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(184, 116, 75)));
     private readonly SolidColorBrush roofFillBrush = Freeze(new SolidColorBrush(Color.FromRgb(65, 77, 85)));
@@ -1201,7 +1202,7 @@ public partial class MainWindow : Window
         double s = scale;
         Brush outline = roofFillBrush;
         Brush wall = schoolFillBrush;
-        Brush glass = Freeze(new SolidColorBrush(Color.FromRgb(133, 190, 225)));
+        Brush glass = schoolWindowBrush;
 
         // Two-storey wings and a raised central entrance block make this read
         // as a school rather than the tiny house silhouette used previously.
@@ -1288,11 +1289,11 @@ public partial class MainWindow : Window
         container.Children.Add(door);
 
         // Six visible classroom windows, three on each wing.
-        foreach (double wx in new[] { 2.2, 6.2, 17.2, 21.2 })
+        foreach (double wx in new[] { 1.6, 4.4, 7.2, 16.8, 19.6, 22.4 })
         {
             var window = new Rectangle
             {
-                Width = 2.1 * s, Height = 2.5 * s, Fill = glass,
+                Width = 1.8 * s, Height = 2.5 * s, Fill = glass,
                 Stroke = outline, StrokeThickness = 0.55 * s,
                 IsHitTestVisible = false
             };
