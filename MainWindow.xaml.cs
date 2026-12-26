@@ -134,6 +134,9 @@ public partial class MainWindow : Window
         SetThemeBrush("Theme.ButtonHover", lightTheme ? "#C6D9E2" : "#356078");
         SetThemeBrush("Theme.ButtonPressed", lightTheme ? "#B2C9D4" : "#1B394A");
         SetThemeBrush("Theme.MapBackground", lightTheme ? "#E4ECE6" : "#263B43");
+        SetThemeBrush("Theme.PositiveButton", lightTheme ? "#BFE2D3" : "#28614F");
+        SetThemeBrush("Theme.SecondaryButton", lightTheme ? "#C9DCE8" : "#36566D");
+        SetThemeBrush("Theme.DangerButton", lightTheme ? "#E8C9CC" : "#713D45");
         ThemeButton.Content = lightTheme ? "Тёмная тема" : "Светлая тема";
     }
 
@@ -166,14 +169,14 @@ public partial class MainWindow : Window
         nations.Clear();
         string[] definitions =
         {
-            "ChatGPT|CHATGPT|#E7EEE9|85000|42|54|12000|3|840",
-            "Grok|GROK|#65717D|92000|45|49|11500|3|650",
-            "Claude|CLAUDE|#D97757|105000|61|67|18000|4|1540",
-            "Gemini|GEMINI|#8C9CF4|78000|47|58|10000|3|720",
-            "DeepSeek|DEEPSEEK|#4AA8E8|115000|72|74|23000|4|2200",
-            "Kimi|KIMI|#536FC7|68000|40|43|8500|3|390",
-            "Copilot|COPILOT|#8D80D8|98000|55|62|14000|4|1030",
-            "Qwen|QWEN|#EAA04B|82000|45|56|10500|3|680"
+            "ChatGPT|CHATGPT|#E7EEE9|90000|50|55|12000|3|900",
+            "Grok|GROK|#65717D|90000|50|55|12000|3|900",
+            "Claude|CLAUDE|#D97757|90000|50|55|12000|3|900",
+            "Gemini|GEMINI|#8C9CF4|90000|50|55|12000|3|900",
+            "DeepSeek|DEEPSEEK|#4AA8E8|90000|50|55|12000|3|900",
+            "Kimi|KIMI|#536FC7|90000|50|55|12000|3|900",
+            "Copilot|COPILOT|#8D80D8|90000|50|55|12000|3|900",
+            "Qwen|QWEN|#EAA04B|90000|50|55|12000|3|900"
         };
 
         foreach (string definition in definitions)
@@ -673,12 +676,6 @@ public partial class MainWindow : Window
             }
         }
 
-        if (random.NextDouble() < .22)
-        {
-            int otherIndex = random.Next(nations.Count - 1);
-            if (otherIndex >= player) otherIndex++;
-            Log(nations[otherIndex].Name + " развивает свою экономику.");
-        }
         UpdateUi();
         DrawMap();
     }
