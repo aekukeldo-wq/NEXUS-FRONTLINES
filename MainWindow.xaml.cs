@@ -28,6 +28,10 @@ public sealed class Nation
     public int Tanks { get; set; }
     public int Troops { get; set; } = 100;
     public bool AtWar { get; set; }
+    public double OccupationPercent { get; set; }
+    public int OccupierIndex { get; set; } = -1;
+    public int WarCooldownMonths { get; set; }
+    public int RebellionCooldownMonths { get; set; }
 
     public long Income
     {
@@ -131,14 +135,14 @@ public partial class MainWindow : Window
         nations.Clear();
         string[] definitions =
         {
-            "ChatGPT|CHATGPT|#E7EEE9|420000|42|54|1200|1|8400",
-            "Grok|GROK|#65717D|510000|38|49|950|1|6500",
-            "Claude|CLAUDE|#D97757|680000|61|67|1800|2|15400",
-            "Gemini|GEMINI|#8C9CF4|350000|47|58|800|1|7200",
-            "DeepSeek|DEEPSEEK|#4AA8E8|760000|72|74|2300|3|22000",
-            "Kimi|KIMI|#536FC7|290000|33|43|550|1|3900",
-            "Copilot|COPILOT|#8D80D8|470000|55|62|1250|2|10300",
-            "Qwen|QWEN|#EAA04B|390000|45|56|900|1|6800"
+            "ChatGPT|CHATGPT|#E7EEE9|85000|42|54|12000|3|840",
+            "Grok|GROK|#65717D|92000|45|49|11500|3|650",
+            "Claude|CLAUDE|#D97757|105000|61|67|18000|4|1540",
+            "Gemini|GEMINI|#8C9CF4|78000|47|58|10000|3|720",
+            "DeepSeek|DEEPSEEK|#4AA8E8|115000|72|74|23000|4|2200",
+            "Kimi|KIMI|#536FC7|68000|40|43|8500|3|390",
+            "Copilot|COPILOT|#8D80D8|98000|55|62|14000|4|1030",
+            "Qwen|QWEN|#EAA04B|82000|45|56|10500|3|680"
         };
 
         foreach (string definition in definitions)
@@ -206,6 +210,7 @@ public partial class MainWindow : Window
                 args.Handled = true;
             };
             MapCanvas.Children.Add(polygon);
+            DrawOccupationOverlay(i, points, nations[i]);
 
             double centerX = points.Average(p => p.X);
             double centerY = points.Average(p => p.Y);
@@ -228,6 +233,23 @@ public partial class MainWindow : Window
                 MapCanvas.Children.Add(marker);
             }
         }
+    }
+
+
+    private void DrawOccupationOverlay(int regionIndex, Point[] points, Nation nation)
+    {
+        if (nation.OccupationPercent <= 0 || nation.OccupierIndex < 0 ||
+            nation.OccupierIndex >= nations.Count || nation.OccupierIndex == regionIndex) return;
+        double share = Math.Clamp(nation.OccupationPercent, 0, 0.9);
+        Point tl = points[0], tr = points[1], br = points[2], bl = points[3];
+        Point st = new(tr.X - (tr.X - tl.X) * share, tr.Y - (tr.Y - tl.Y) * share);
+        Point sb = new(br.X - (br.X - bl.X) * share, br.Y - (br.Y - bl.Y) * share);
+        MapCanvas.Children.Add(new Polygon {
+            Points = new PointCollection { st, tr, br, sb },
+            Fill = new SolidColorBrush(nations[nation.OccupierIndex].Color),
+            Stroke = Brushes.White, StrokeThickness = 1.5, IsHitTestVisible = false,
+            ToolTip = "Захвачено: " + share.ToString("P0") + " · " + nations[nation.OccupierIndex].Name
+        });
     }
 
     private void DrawInfrastructure(Nation nation, double x, double y, double mapWidth, double mapHeight)
@@ -373,7 +395,7 @@ public partial class MainWindow : Window
     private static string Num(long value) =>
         value.ToString("N0", CultureInfo.GetCultureInfo("ru-RU"));
     private static string Short(long value) => Num(value);
-    private static string Cash(long value) => "₡ " + Num(value);
+    private static string Cash(long value) => "$ " + Num(value);
 
     private void UpdateUi()
     {
@@ -560,12 +582,12 @@ public partial class MainWindow : Window
         int next = GetUpgradeLevel(country, key);
         return key switch
         {
-            "school" => $"Образование +{Math.Min(2, 100 - country.Education)} п.п.; доход +15 ₡/мес.; содержание −8 ₡/мес.",
-            "road" => "Доход +35 ₡/мес.; содержание −10 ₡/мес.",
-            "academy" => "Специалисты +1 500; образование +3 п.п.; доход +55 ₡/мес.; содержание −20 ₡/мес.",
-            "factory" => "Доход +90 ₡/мес.; содержание −35 ₡/мес.; открывает производство техники.",
-            "ai" => "ИИ +1 уровень; доход +35 ₡/мес.; содержание −20 ₡/мес.; рост специалистов ускоряется с убывающей отдачей.",
-            "tank" => "Техника +1; содержание −8 ₡/мес.; повышает силу армии.",
+            "school" => $"Образование +{Math.Min(2, 100 - country.Education)} п.п.; доход +15 $/мес.; содержание −8 $/мес.",
+            "road" => "Доход +35 $/мес.; содержание −10 $/мес.",
+            "academy" => "Специалисты +1 500; образование +3 п.п.; доход +55 $/мес.; содержание −20 $/мес.",
+            "factory" => "Доход +90 $/мес.; содержание −35 $/мес.; открывает производство техники.",
+            "ai" => "ИИ +1 уровень; доход +35 $/мес.; содержание −20 $/мес.; рост специалистов ускоряется с убывающей отдачей.",
+            "tank" => "Техника +1; содержание −8 $/мес.; повышает силу армии.",
             _ => "Нет описания."
         };
     }
@@ -575,7 +597,7 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(key)) return "";
         int level = GetUpgradeLevel(country, key);
         long cost = GameRules.GetUpgradeCost(key, level);
-        return $"{UpgradeName(key)} · уровень {level} → {level + 1}\nЦена: {Cash(cost)} кредитов\nЭффект: {UpgradeEffect(country, key)}";
+        return $"{UpgradeName(key)} · уровень {level} → {level + 1}\nЦена: {Cash(cost)} долларов\nЭффект: {UpgradeEffect(country, key)}";
     }
 
     private void RefreshUpgradePanel(Nation country)
@@ -634,7 +656,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups");
+        string folder = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups");
         Directory.CreateDirectory(folder);
         var dialog = new SaveFileDialog
         {
@@ -678,7 +700,7 @@ public partial class MainWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "Загрузить резервную копию кампании",
-            InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups"),
+            InitialDirectory = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups"),
             DefaultExt = ".json",
             Filter = "Резервная копия NEXUS (*.json)|*.json"
         };
