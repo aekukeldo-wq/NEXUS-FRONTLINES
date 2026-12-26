@@ -778,7 +778,7 @@ public partial class MainWindow : Window
         try
         {
             File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(backup, BackupJsonOptions));
-            Log("Резервная копия сохранена: " + Path.GetFileName(dialog.FileName));
+            Log("Резервная копия сохранена: " + System.IO.Path.GetFileName(dialog.FileName));
             MessageBox.Show(this, "Кампания сохранена. Файл находится на этом компьютере; после обновления выбери «Загрузить бэкап».",
                 "Резервная копия создана", MessageBoxButton.OK, MessageBoxImage.Information);
         }
