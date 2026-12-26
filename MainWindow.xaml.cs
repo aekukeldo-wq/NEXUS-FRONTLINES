@@ -131,6 +131,7 @@ public partial class MainWindow : Window
     private GeometryGroup? landGeometry;
     private readonly List<Point[]> regionCells = new();
     private readonly List<Geometry> regionHitGeometries = new();
+    private readonly List<int> regionHitIds = new();
     private readonly Dictionary<int, List<int>> regionNeighbors = new();
     private bool mapNeedsRebuild = true;
     private double lastMapWidth = -1, lastMapHeight = -1;
@@ -329,7 +330,7 @@ public partial class MainWindow : Window
         for (int i = 0; i < regions.Count; i++)
         for (int j = i + 1; j < regions.Count; j++)
         {
-            if (DistanceSquared(new Point(regions[i].X, regions[i].Y), new Point(regions[j].X, regions[j].Y)) >= .018) continue;
+            if (DistanceSquared(new Point(regions[i].X, regions[i].Y), new Point(regions[j].X, regions[j].Y)) >= .0035) continue;
             regionNeighbors[i].Add(j);
             regionNeighbors[j].Add(i);
         }
@@ -530,6 +531,7 @@ public partial class MainWindow : Window
         lastMapHeight = height;
         MapCanvas.Children.Clear();
         regionHitGeometries.Clear();
+        regionHitIds.Clear();
         if (regionCells.Count != regions.Count) BuildRegionCells();
 
         double mw = Math.Max(1, width - 24), mh = Math.Max(1, height - 24);
@@ -575,6 +577,7 @@ public partial class MainWindow : Window
             var clipped = new CombinedGeometry(GeometryCombineMode.Intersect, geometry, land);
             clipped.Freeze();
             regionHitGeometries.Add(clipped);
+            regionHitIds.Add(i);
             ownerGeometries[region.Owner].Children.Add(clipped);
             Point center = Screen(new Point(region.X, region.Y));
             DrawRegionInfrastructure(region, center);
@@ -598,8 +601,9 @@ public partial class MainWindow : Window
                 Fill = new SolidColorBrush(fill), Stroke = new SolidColorBrush(Color.FromRgb(43,61,69)),
                 StrokeThickness = .55, IsHitTestVisible = false });
         }
-        if (selectedRegion >= 0 && selectedRegion < regionHitGeometries.Count)
-            MapCanvas.Children.Add(new System.Windows.Shapes.Path { Data = regionHitGeometries[selectedRegion],
+        int selectedHit = regionHitIds.IndexOf(selectedRegion);
+        if (selectedHit >= 0)
+            MapCanvas.Children.Add(new System.Windows.Shapes.Path { Data = regionHitGeometries[selectedHit],
                 Fill = Brushes.Transparent, Stroke = Brushes.White, StrokeThickness = 2.2, IsHitTestVisible = false });
         AddLabel("ЕВРОПА · " + regions.Count + " РЕГИОНОВ", width / 2, 8, 11, true, Colors.White);
     }
@@ -609,7 +613,7 @@ public partial class MainWindow : Window
         Point point = args.GetPosition(MapCanvas);
         int hit = -1;
         for (int i = 0; i < regionHitGeometries.Count; i++)
-            if (regionHitGeometries[i].FillContains(point)) { hit = i; break; }
+            if (regionHitGeometries[i].FillContains(point)) { hit = regionHitIds[i]; break; }
         if (hit < 0 || hit >= regions.Count) return;
         selectedRegion = hit;
         selected = regions[hit].Owner >= 0 ? regions[hit].Owner : -1;
