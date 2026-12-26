@@ -112,9 +112,36 @@ public partial class MainWindow : Window
         new[] { new Point(.75,.51), new Point(1,.49), new Point(1,1), new Point(.75,1) }
     };
 
+    private bool lightTheme;
+
+    private void ThemeToggle_Click(object sender, RoutedEventArgs args)
+    {
+        lightTheme = !lightTheme;
+        ApplyTheme();
+    }
+
+    private void ApplyTheme()
+    {
+        SetThemeBrush("Theme.WindowBackground", lightTheme ? "#E9EEF2" : "#0D1721");
+        SetThemeBrush("Theme.PanelBackground", lightTheme ? "#FFFFFF" : "#172635");
+        SetThemeBrush("Theme.CardBackground", lightTheme ? "#F5F8FA" : "#1A2B3A");
+        SetThemeBrush("Theme.ButtonBackground", lightTheme ? "#DCE7ED" : "#29485A");
+        SetThemeBrush("Theme.ButtonBorder", lightTheme ? "#A9BBC5" : "#416579");
+        SetThemeBrush("Theme.Text", lightTheme ? "#1B2B35" : "#E8F0F4");
+        SetThemeBrush("Theme.MutedText", lightTheme ? "#536A77" : "#9FB4C0");
+        SetThemeBrush("Theme.ListBackground", lightTheme ? "#EAF0F4" : "#111F2A");
+        ThemeButton.Content = lightTheme ? "Тёмная тема" : "Светлая тема";
+    }
+
+    private void SetThemeBrush(string key, string color)
+    {
+        Resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)!);
+    }
+
     public MainWindow()
     {
         InitializeComponent();
+        ApplyTheme();
         timer.Tick += (_, _) => Tick();
         Loaded += (_, _) =>
         {
