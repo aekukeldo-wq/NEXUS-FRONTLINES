@@ -181,7 +181,7 @@ public partial class MainWindow : Window
             double centerY = points.Average(p => p.Y);
             AddLabel(nations[i].Tag, centerX, centerY - 17, 15, true);
             AddLabel(Short(nations[i].Population), centerX, centerY + 5, 11, false);
-            DrawSchoolMarker(nations[i], centerX + mapWidth * .065, centerY + mapHeight * .12);
+            DrawInfrastructure(nations[i], centerX + mapWidth * .065, centerY + mapHeight * .12, mapWidth, mapHeight);
 
             if (i == player)
             {
@@ -198,14 +198,93 @@ public partial class MainWindow : Window
         }
     }
 
-    private void DrawSchoolMarker(Nation nation, double x, double y)
+    private void DrawInfrastructure(Nation nation, double x, double y, double mapWidth, double mapHeight)
     {
-        // A small school building and its count are drawn directly on the country's territory.
+        // Roads are shown as visible routes across the territory.
+        int roadLines = Math.Min(nation.Roads, 5);
+        for (int i = 0; i < roadLines; i++)
+        {
+            double offset = (i - (roadLines - 1) / 2.0) * 5;
+            var road = new Line
+            {
+                X1 = x - 18, Y1 = y + 34 + offset,
+                X2 = x + 18, Y2 = y + 34 + offset,
+                Stroke = new SolidColorBrush(Color.FromRgb(105, 92, 75)),
+                StrokeThickness = 2.5,
+                IsHitTestVisible = false
+            };
+            MapCanvas.Children.Add(road);
+        }
+        if (nation.Roads > roadLines)
+            AddLabel("Д+" + (nation.Roads - roadLines), x + 26, y + 28, 8, true);
+
+        // A separate little building is drawn for each school (up to a readable cap).
+        int visibleSchools = Math.Min(nation.Schools, 4);
+        for (int i = 0; i < visibleSchools; i++)
+        {
+            double sx = x - 24 + i * 16;
+            DrawBuilding(sx, y - 2, 10, 9, Color.FromRgb(239, 233, 207), true);
+        }
+        if (nation.Schools > visibleSchools)
+            AddLabel("Ш+" + (nation.Schools - visibleSchools), x + 29, y - 4, 8, true);
+
+        // Academies and factories have distinct silhouettes and colors.
+        if (nation.Academies > 0)
+        {
+            DrawBuilding(x - 19, y + 15, 13, 11, Color.FromRgb(106, 157, 196), false);
+            AddLabel("А" + nation.Academies, x - 19, y + 27, 8, true);
+        }
+        if (nation.Factories > 0)
+        {
+            DrawBuilding(x + 3, y + 15, 15, 11, Color.FromRgb(184, 116, 75), false);
+            AddLabel("З" + nation.Factories, x + 10, y + 27, 8, true);
+        }
+
+        // AI level is represented by a colored research node.
+        if (nation.Ai > 0)
+        {
+            var node = new Ellipse
+            {
+                Width = 9, Height = 9,
+                Fill = new SolidColorBrush(Color.FromRgb(91, 205, 190)),
+                Stroke = Brushes.White, StrokeThickness = 1,
+                IsHitTestVisible = false,
+                ToolTip = "Уровень ИИ: " + nation.Ai
+            };
+            Canvas.SetLeft(node, x + 20);
+            Canvas.SetTop(node, y - 18);
+            MapCanvas.Children.Add(node);
+            AddLabel("ИИ " + nation.Ai, x + 24, y - 30, 8, true);
+        }
+
+        // Vehicle count appears as a compact tank symbol.
+        if (nation.Tanks > 0)
+        {
+            var tank = new Rectangle
+            {
+                Width = 15, Height = 7,
+                RadiusX = 2, RadiusY = 2,
+                Fill = new SolidColorBrush(Color.FromRgb(74, 103, 75)),
+                Stroke = Brushes.WhiteSmoke, StrokeThickness = 1,
+                IsHitTestVisible = false,
+                ToolTip = "Техника: " + nation.Tanks
+            };
+            Canvas.SetLeft(tank, x - 7);
+            Canvas.SetTop(tank, y + 43);
+            MapCanvas.Children.Add(tank);
+            AddLabel("×" + nation.Tanks, x + 15, y + 39, 8, true);
+        }
+    }
+
+    private void DrawBuilding(double x, double y, double width, double height, Color color, bool school)
+    {
         var roof = new Polygon
         {
             Points = new PointCollection
             {
-                new Point(x - 11, y), new Point(x, y - 9), new Point(x + 11, y)
+                new Point(x - 2, y + 2),
+                new Point(x + width / 2, y - 4),
+                new Point(x + width + 2, y + 2)
             },
             Fill = new SolidColorBrush(Color.FromRgb(65, 77, 85)),
             IsHitTestVisible = false
@@ -214,27 +293,26 @@ public partial class MainWindow : Window
 
         var building = new Rectangle
         {
-            Width = 18, Height = 12,
-            Fill = new SolidColorBrush(Color.FromRgb(247, 241, 218)),
+            Width = width, Height = height,
+            Fill = new SolidColorBrush(color),
             Stroke = new SolidColorBrush(Color.FromRgb(65, 77, 85)),
             StrokeThickness = 1,
-            IsHitTestVisible = false
+            IsHitTestVisible = false,
+            ToolTip = school ? "Школа" : "Инфраструктура"
         };
-        Canvas.SetLeft(building, x - 9);
-        Canvas.SetTop(building, y);
+        Canvas.SetLeft(building, x);
+        Canvas.SetTop(building, y + 2);
         MapCanvas.Children.Add(building);
 
         var door = new Rectangle
         {
-            Width = 4, Height = 7,
+            Width = 3, Height = Math.Max(4, height - 4),
             Fill = new SolidColorBrush(Color.FromRgb(65, 77, 85)),
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(door, x - 2);
-        Canvas.SetTop(door, y + 5);
+        Canvas.SetLeft(door, x + width / 2 - 1.5);
+        Canvas.SetTop(door, y + height - 2);
         MapCanvas.Children.Add(door);
-
-        AddLabel("ШК " + nation.Schools, x, y + 14, 9, true);
     }
 
     private void AddLabel(string value, double centerX, double y, double size, bool bold)
@@ -261,7 +339,7 @@ public partial class MainWindow : Window
     private void UpdateUi()
     {
         bool hasSelection = selected >= 0 && selected < nations.Count;
-        DevelopmentPanel.IsEnabled = hasSelection;
+        DevelopmentPanel.IsEnabled = hasSelection && selected == player;
         if (!hasSelection)
         {
             CountryTitle.Text = "Государство не выбрано";
@@ -276,7 +354,7 @@ public partial class MainWindow : Window
         Nation country = nations[selected];
         CountryTitle.Text = selected == player
             ? country.Name + " · ТВОЯ СТРАНА"
-            : country.Name + " · УПРАВЛЕНИЕ";
+            : country.Name + " · ПРОСМОТР";
         MoneyText.Text = Cash(country.Wealth);
         PopulationText.Text = Short(country.Population);
         CodersText.Text = Short(country.Coders);
@@ -289,8 +367,8 @@ public partial class MainWindow : Window
             $"ИИ: {country.Ai} ур. · Техника: {country.Tanks}";
         TurnLabel.Text = $"Год {year} · Месяц {month}";
         SelectedInfo.Text = selected == player
-            ? "Это государство, с которого началась твоя кампания. Выбирай любую страну на карте, чтобы переключить управление."
-            : $"Ты управляешь страной «{country.Name}». Все покупки и улучшения будут применяться именно к ней. Твоя стартовая страна: {nations[player].Name}.";
+            ? "Ты управляешь этой страной. Остальные государства развиваются самостоятельно."
+            : $"Это независимая страна. Сейчас ты только наблюдаешь за ней. Управление и строительство доступны только для твоей страны: {nations[player].Name}.";
     }
 
     private void Log(string message)
@@ -302,11 +380,11 @@ public partial class MainWindow : Window
 
     private void Build_Click(object sender, RoutedEventArgs args)
     {
-        if (selected < 0 || selected >= nations.Count ||
+        if (player < 0 || player >= nations.Count || selected != player ||
             sender is not Button button || button.Tag is not string key)
             return;
 
-        Nation country = nations[selected];
+        Nation country = nations[player];
         int cost = key switch
         {
             "school" => 300, "road" => 250, "academy" => 500,
