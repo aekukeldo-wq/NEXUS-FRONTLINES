@@ -838,7 +838,7 @@ public partial class MainWindow : Window
         Nation country = nations[player];
         if (country.Wealth < cost) { Log("В казне недостаточно средств для развития региона."); return; }
         country.Wealth -= cost;
-        region.Wealth = GameRules.AddClamped(region.Wealth, 120, int.MaxValue);
+        region.Wealth = (int)Math.Min(int.MaxValue, (long)region.Wealth + 120);
         region.Development = GameRules.IncrementClamped(region.Development);
         region.Fortification = GameRules.IncrementClamped(region.Fortification);
         region.Roads = GameRules.IncrementClamped(region.Roads);
