@@ -10,11 +10,11 @@
 - `NEXUS FRONTLINES.exe` — автономное приложение Windows x64.
 - `NEXUS-FRONTLINES-0.3.1-setup-x64.exe` — установщик с ярлыками в меню «Пуск» и на рабочем столе.
 
-Для запуска не нужны браузер, Node.js или установленный .NET Runtime. Приложение запрашивает обычные права пользователя; повышение прав требуется установщику для установки в Program Files.
+Для запуска не нужны браузер, Node.js или установленный .NET Runtime. Установщик работает без прав администратора и устанавливает приложение в профиль текущего пользователя.
 
 ## Технологии и зависимости
 
-- C# / .NET 8
+- C# / .NET 10
 - WPF — нативный настольный интерфейс Windows
 - Self-contained single-file publish для Windows x64
 - В приложении нет сторонних NuGet-пакетов.
@@ -35,7 +35,7 @@ GitHub Actions:
 
 ## Сборка
 
-Требуется .NET 8 SDK на Windows:
+Требуется .NET 10 SDK на Windows:
 ```powershell
 dotnet restore NEXUS.Frontlines.csproj
 dotnet run --project tests/NEXUS.Frontlines.Tests.csproj --configuration Release
