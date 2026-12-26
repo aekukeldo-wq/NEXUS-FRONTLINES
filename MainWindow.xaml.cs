@@ -149,6 +149,12 @@ public partial class MainWindow : Window
     private Point panStart;
     private Vector panOrigin;
     private bool restoringAutosave;
+    private string PreferencesPath => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NEXUS FRONTLINES", "preferences.json");
+    private string BackupFolder => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups");
+    private sealed record BackupListItem(string Name, string Details, string Path)
+    {
+        public override string ToString() => Name + "   ·   " + Details;
+    }
 
     private string AutosavePath => System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -365,6 +371,7 @@ public partial class MainWindow : Window
     {
         lightTheme = !lightTheme;
         ApplyTheme();
+        SavePreferences();
         mapNeedsRebuild = true;
         DrawMap();
     }
@@ -389,6 +396,33 @@ public partial class MainWindow : Window
         ThemeButton.Content = lightTheme ? "Тёмная тема" : "Светлая тема";
     }
 
+    private void LoadPreferences()
+    {
+        try
+        {
+            if (File.Exists(PreferencesPath))
+            {
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(PreferencesPath));
+                if (doc.RootElement.TryGetProperty("lightTheme", out JsonElement value) &&
+                    (value.ValueKind == JsonValueKind.True || value.ValueKind == JsonValueKind.False))
+                    lightTheme = value.GetBoolean();
+            }
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Preferences load failed: " + ex.Message); }
+    }
+
+    private void SavePreferences()
+    {
+        try
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PreferencesPath)!);
+            string temp = PreferencesPath + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(new { lightTheme }));
+            File.Move(temp, PreferencesPath, true);
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Preferences save failed: " + ex.Message); }
+    }
+
     private void SetThemeBrush(string key, string color)
     {
         Resources[key] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)!);
@@ -397,6 +431,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        LoadPreferences();
         ApplyTheme();
         timer.Tick += (_, _) => Tick();
         Loaded += (_, _) =>
@@ -1345,110 +1380,143 @@ public partial class MainWindow : Window
 
     private void SaveBackup_Click(object sender, RoutedEventArgs args)
     {
-        if (player < 0 || player >= nations.Count)
-        {
-            MessageBox.Show(this, "Сначала начни кампанию.", "NEXUS: FRONTLINES",
-                MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        string folder = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups");
-        Directory.CreateDirectory(folder);
-        var dialog = new SaveFileDialog
-        {
-            Title = "Сохранить резервную копию кампании",
-            InitialDirectory = folder,
-            FileName = $"NEXUS-backup-{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.json",
-            DefaultExt = ".json",
-            Filter = "Резервная копия NEXUS (*.json)|*.json"
-        };
-        if (dialog.ShowDialog(this) != true) return;
-
-        var backup = CreateBackupSnapshot();
+        if (player < 0 || player >= nations.Count) return;
         try
         {
-            File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(backup, BackupJsonOptions));
-            Log("Резервная копия сохранена: " + System.IO.Path.GetFileName(dialog.FileName));
-            MessageBox.Show(this, "Кампания сохранена. Файл находится на этом компьютере; после обновления выбери «Загрузить бэкап».",
-                "Резервная копия создана", MessageBoxButton.OK, MessageBoxImage.Information);
+            Directory.CreateDirectory(BackupFolder);
+            string path = System.IO.Path.Combine(BackupFolder, $"NEXUS-{nations[player].Name}-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            File.WriteAllText(path, JsonSerializer.Serialize(CreateBackupSnapshot(), BackupJsonOptions));
+            Log("Создан бэкап: " + System.IO.Path.GetFileName(path));
+            OpenBackupManager(path);
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, "Не удалось сохранить бэкап:\n" + ex.Message,
-                "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+        catch (Exception ex) { MessageBox.Show(this, "Не удалось создать бэкап:\\n" + ex.Message, "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
-    private void LoadBackup_Click(object sender, RoutedEventArgs args)
+    private List<BackupListItem> GetBackupItems()
     {
-        var dialog = new OpenFileDialog
+        Directory.CreateDirectory(BackupFolder);
+        return Directory.EnumerateFiles(BackupFolder, "*.json").Select(path => new FileInfo(path))
+            .OrderByDescending(file => file.LastWriteTimeUtc)
+            .Select(file => new BackupListItem(file.Name, $"{file.LastWriteTime:dd.MM.yyyy HH:mm} · {Math.Max(1, file.Length / 1024)} КБ", file.FullName)).ToList();
+    }
+
+    private void OpenBackupManager(string? preselectPath = null)
+    {
+        Directory.CreateDirectory(BackupFolder);
+        var dialog = new Window { Title = "Резервные копии NEXUS", Width = 620, Height = 470, MinWidth = 520, MinHeight = 380,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this, ResizeMode = ResizeMode.CanResize,
+            Background = new SolidColorBrush(Color.FromRgb(19,31,43)), Foreground = Brushes.White };
+        var root = new DockPanel { Margin = new Thickness(18) };
+        var heading = new StackPanel { Margin = new Thickness(0,0,0,12) };
+        heading.Children.Add(new TextBlock { Text = "Мои миры и резервные копии", FontSize = 21, FontWeight = FontWeights.Bold });
+        heading.Children.Add(new TextBlock { Text = "Выбери сохранение, чтобы продолжить с него. Ненужные копии можно удалить.",
+            Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,5,0,0) });
+        DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
+        var list = new ListBox { Background = new SolidColorBrush(Color.FromRgb(29,45,59)), Foreground = Brushes.White,
+            BorderThickness = new Thickness(0), Padding = new Thickness(8), Margin = new Thickness(0,0,0,12), FontSize = 13 };
+        void RefreshList()
         {
-            Title = "Загрузить резервную копию кампании",
-            InitialDirectory = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NEXUS FRONTLINES", "Backups"),
-            DefaultExt = ".json",
-            Filter = "Резервная копия NEXUS (*.json)|*.json"
+            list.ItemsSource = GetBackupItems();
+            if (preselectPath is not null)
+                list.SelectedItem = list.Items.Cast<BackupListItem>().FirstOrDefault(x => string.Equals(x.Path, preselectPath, StringComparison.OrdinalIgnoreCase));
+            if (list.SelectedIndex < 0 && list.Items.Count > 0) list.SelectedIndex = 0;
+        }
+        RefreshList(); root.Children.Add(list);
+        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        DockPanel.SetDock(buttons, Dock.Bottom); root.Children.Add(buttons);
+        Button MakeButton(string label, Color color)
+        {
+            var button = new Button { Content = label, Padding = new Thickness(13,9,13,9), Margin = new Thickness(4),
+                Background = new SolidColorBrush(color), Foreground = Brushes.White, MinWidth = 95 };
+            buttons.Children.Add(button); return button;
+        }
+        var save = MakeButton("Создать бэкап", Color.FromRgb(39,118,95));
+        var load = MakeButton("Загрузить", Color.FromRgb(54,86,109));
+        var delete = MakeButton("Удалить", Color.FromRgb(113,61,69));
+        var fresh = MakeButton("Новый мир", Color.FromRgb(91,83,139));
+        var close = MakeButton("Закрыть", Color.FromRgb(60,70,80));
+        load.IsEnabled = delete.IsEnabled = list.SelectedItem is not null;
+        list.SelectionChanged += (_, _) => load.IsEnabled = delete.IsEnabled = list.SelectedItem is not null;
+        save.Click += (_, _) =>
+        {
+            if (player < 0 || player >= nations.Count) return;
+            string path = System.IO.Path.Combine(BackupFolder, $"NEXUS-{nations[player].Name}-{DateTime.Now:yyyyMMdd-HHmmss-fff}.json");
+            File.WriteAllText(path, JsonSerializer.Serialize(CreateBackupSnapshot(), BackupJsonOptions));
+            preselectPath = path; RefreshList(); Log("Создан бэкап: " + System.IO.Path.GetFileName(path));
         };
-        if (dialog.ShowDialog(this) != true) return;
-
-        try
+        load.Click += (_, _) =>
         {
-            BackupData? backup = JsonSerializer.Deserialize<BackupData>(File.ReadAllText(dialog.FileName));
-            if (backup is null || backup.FormatVersion != 1 || backup.Nations.Count != 8 ||
-                backup.Player < 0 || backup.Player >= backup.Nations.Count ||
-                backup.Nations.Select(n => n.Name).Distinct(StringComparer.Ordinal).Count() != 8)
-                throw new InvalidDataException("Файл не является поддерживаемой резервной копией NEXUS.");
-
-            if (backup.Nations.Any(n => string.IsNullOrWhiteSpace(n.Name) || n.Population < 0 || n.Coders < 0 || n.Wealth < 0))
-                throw new InvalidDataException("В резервной копии обнаружены некорректные значения.");
-
-            CreateInitialNations();
-            foreach (NationBackup saved in backup.Nations)
-            {
-                Nation? nation = nations.FirstOrDefault(n => n.Name == saved.Name);
-                if (nation is null) throw new InvalidDataException("В резервной копии найдено неизвестное государство.");
-                nation.Population = Math.Clamp(saved.Population, 0, GameRules.MaxPopulation);
-                nation.Coders = Math.Clamp(saved.Coders, 0, GameRules.MaxCoders);
-                nation.Education = Math.Clamp(saved.Education, 0, 100);
-                nation.Life = Math.Clamp(saved.Life, 0, 100);
-                nation.Wealth = Math.Clamp(saved.Wealth, 0, GameRules.MaxMoney);
-                nation.Ai = Math.Clamp(saved.Ai, 0, 100_000);
-                nation.Schools = Math.Clamp(saved.Schools, 0, 100_000);
-                nation.Roads = Math.Clamp(saved.Roads, 0, 100_000);
-                nation.Academies = Math.Clamp(saved.Academies, 0, 100_000);
-                nation.Factories = Math.Clamp(saved.Factories, 0, 100_000);
-                nation.Tanks = Math.Clamp(saved.Tanks, 0, 100_000);
-                nation.Troops = Math.Clamp(saved.Troops, 0, 1_000_000);
-                nation.AtWar = saved.AtWar;
-                nation.OccupationPercent = Math.Clamp(saved.OccupationPercent, 0, 1);
-                nation.OccupierIndex = saved.OccupierIndex >= 0 && saved.OccupierIndex < nations.Count ? saved.OccupierIndex : -1;
-                nation.WarCooldownMonths = Math.Clamp(saved.WarCooldownMonths, 0, 120);
-                nation.RebellionCooldownMonths = Math.Clamp(saved.RebellionCooldownMonths, 0, 120);
-                nation.OverlordIndex = saved.OverlordIndex >= 0 && saved.OverlordIndex < nations.Count &&
-                    saved.OverlordIndex != nations.IndexOf(nation) ? saved.OverlordIndex : -1;
-                nation.BorderTanks = (saved.BorderTanks ?? Array.Empty<int>()).Take(8)
-                    .Select(v => Math.Clamp(v, 0, 1_000_000))
-                    .Concat(Enumerable.Repeat(0, 8)).Take(8).ToArray();
-            }
-            player = backup.Player;
-            selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;
-            month = Math.Clamp(backup.Month, 1, 12);
-            year = Math.Clamp(backup.Year, 1, int.MaxValue);
-            paused = true;
-            timer.Stop();
-            EventList.Items.Clear();
-            foreach (string entry in backup.Events.Take(25)) EventList.Items.Add(entry);
-            Log("Кампания восстановлена из резервной копии.");
-            PauseButton.Content = "Продолжить";
-            UpdateUi();
-            DrawMap();
-            MessageBox.Show(this, "Кампания успешно восстановлена. Нажми «Продолжить», чтобы возобновить симуляцию.",
-                "Бэкап загружен", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        catch (Exception ex)
+            if (list.SelectedItem is not BackupListItem item) return;
+            try { RestoreBackupFromFile(item.Path); dialog.DialogResult = true; dialog.Close(); }
+            catch (Exception ex) { MessageBox.Show(dialog, "Не удалось загрузить бэкап:\\n" + ex.Message, "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Error); }
+        };
+        delete.Click += (_, _) =>
         {
-            MessageBox.Show(this, "Не удалось загрузить бэкап:\n" + ex.Message,
-                "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (list.SelectedItem is not BackupListItem item) return;
+            if (MessageBox.Show(dialog, $"Удалить копию «{item.Name}»? Это действие нельзя отменить.", "Удаление бэкапа",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            File.Delete(item.Path); preselectPath = null; RefreshList();
+        };
+        fresh.Click += (_, _) =>
+        {
+            if (MessageBox.Show(dialog, "Создать новый мир? Текущая кампания будет заменена, но ручные бэкапы останутся.",
+                "Новая игра", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            dialog.Tag = "new-world"; dialog.DialogResult = true; dialog.Close();
+        };
+        close.Click += (_, _) => dialog.Close();
+        dialog.Content = root; dialog.ShowDialog();
+        if (Equals(dialog.Tag, "new-world")) NewGame_Click(this, new RoutedEventArgs());
+    }
+
+    private void LoadBackup_Click(object sender, RoutedEventArgs args) => OpenBackupManager();
+
+    private void RestoreBackupFromFile(string path)
+    {
+        BackupData? backup = JsonSerializer.Deserialize<BackupData>(File.ReadAllText(path));
+        if (backup is null || backup.FormatVersion != 1 || backup.Nations.Count != 8 || backup.Player < 0 ||
+            backup.Player >= backup.Nations.Count || backup.Nations.Select(n => n.Name).Distinct(StringComparer.Ordinal).Count() != 8 ||
+            backup.Nations.Any(n => string.IsNullOrWhiteSpace(n.Name) || n.Population < 0 || n.Coders < 0 || n.Wealth < 0))
+            throw new InvalidDataException("Файл не является корректной резервной копией NEXUS.");
+
+        timer.Stop(); paused = true; CreateInitialNations();
+        foreach (NationBackup saved in backup.Nations)
+        {
+            Nation? nation = nations.FirstOrDefault(n => n.Name == saved.Name);
+            if (nation is null) throw new InvalidDataException("В резервной копии найдено неизвестное государство.");
+            nation.Population = Math.Clamp(saved.Population, 0, GameRules.MaxPopulation);
+            nation.Coders = Math.Clamp(saved.Coders, 0, GameRules.MaxCoders);
+            nation.Education = Math.Clamp(saved.Education, 0, 100);
+            nation.Life = Math.Clamp(saved.Life, 0, 100);
+            nation.Wealth = Math.Clamp(saved.Wealth, 0, GameRules.MaxMoney);
+            nation.Ai = Math.Clamp(saved.Ai, 0, 100_000);
+            nation.Schools = Math.Clamp(saved.Schools, 0, 100_000);
+            nation.Roads = Math.Clamp(saved.Roads, 0, 100_000);
+            nation.Academies = Math.Clamp(saved.Academies, 0, 100_000);
+            nation.Factories = Math.Clamp(saved.Factories, 0, 100_000);
+            nation.Tanks = Math.Clamp(saved.Tanks, 0, 100_000);
+            nation.Troops = Math.Clamp(saved.Troops, 0, 1_000_000);
+            nation.AtWar = saved.AtWar;
+            nation.OccupationPercent = Math.Clamp(saved.OccupationPercent, 0, 1);
+            nation.OccupierIndex = saved.OccupierIndex >= 0 && saved.OccupierIndex < nations.Count ? saved.OccupierIndex : -1;
+            nation.WarCooldownMonths = Math.Clamp(saved.WarCooldownMonths, 0, 120);
+            nation.RebellionCooldownMonths = Math.Clamp(saved.RebellionCooldownMonths, 0, 120);
+            nation.OverlordIndex = saved.OverlordIndex >= 0 && saved.OverlordIndex < nations.Count && saved.OverlordIndex != nations.IndexOf(nation) ? saved.OverlordIndex : -1;
+            nation.BorderTanks = (saved.BorderTanks ?? Array.Empty<int>()).Take(8).Select(v => Math.Clamp(v, 0, 1_000_000))
+                .Concat(Enumerable.Repeat(0, 8)).Take(8).ToArray();
         }
+        if (backup.MapVersion == 2 && backup.Regions is { Count: >= 200 })
+        {
+            regions.Clear();
+            regions.AddRange(backup.Regions.Where(r => r.Id >= 0 && r.Owner >= -1 && r.Owner < nations.Count &&
+                double.IsFinite(r.X) && double.IsFinite(r.Y) && r.X is >= 0 and <= 1 && r.Y is >= 0 and <= 1)
+                .OrderBy(r => r.Id).Take(1200));
+            BuildRegionCells();
+        }
+        player = backup.Player; selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;
+        selectedRegion = -1; month = Math.Clamp(backup.Month, 1, 12); year = Math.Clamp(backup.Year, 1, int.MaxValue);
+        EventList.Items.Clear(); foreach (string entry in backup.Events.Take(25)) EventList.Items.Add(entry);
+        mapNeedsRebuild = true; PauseButton.Content = "Продолжить";
+        UpdateUi(); DrawMap(); SaveAutosave(); Log("Кампания восстановлена из резервной копии.");
     }
 
     private void Pause_Click(object sender, RoutedEventArgs args)
