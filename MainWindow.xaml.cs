@@ -32,6 +32,9 @@ public sealed class Nation
     public int OccupierIndex { get; set; } = -1;
     public int WarCooldownMonths { get; set; }
     public int RebellionCooldownMonths { get; set; }
+    public int OccupierIndex { get; set; } = -1;
+    public int WarCooldownMonths { get; set; }
+    public int RebellionCooldownMonths { get; set; }
 
     public long Income
     {
@@ -431,7 +434,7 @@ public partial class MainWindow : Window
         TurnLabel.Text = $"Год {year} · Месяц {month}";
         SelectedInfo.Text = selected == player
             ? $"Ты управляешь этой страной. Армия: {country.Troops:N0} · Техника: {country.Tanks}. Остальные государства развиваются самостоятельно."
-            : $"Независимая страна. Армия: {country.Troops:N0} · Техника: {country.Tanks}. Можно объявить войну, но управлять её строительством нельзя.";
+            : $"Независимая страна. Армия: {country.Troops:N0} · Техника: {country.Tanks}. Оккупировано: {country.OccupationPercent:P0}. Можно продолжить наступление.";
     }
 
     private void Log(string message)
@@ -488,40 +491,69 @@ public partial class MainWindow : Window
 
     private void Attack_Click(object sender, RoutedEventArgs args)
     {
-        if (player < 0 || player >= nations.Count || selected < 0 ||
-            selected >= nations.Count || selected == player)
+        if (player < 0 || player >= nations.Count || selected < 0 || selected >= nations.Count || selected == player)
             return;
 
         Nation attacker = nations[player];
         Nation defender = nations[selected];
-        if (attacker.Troops < 10)
+        if (attacker.WarCooldownMonths > 0)
         {
-            Log("Для начала наступления нужно не менее 10 военных подразделений.");
+            Log($"Армия восстанавливается. Следующее наступление через {attacker.WarCooldownMonths} мес.");
+            return;
+        }
+        if (attacker.Troops < 25)
+        {
+            Log("Армия слишком мала. Нужно не менее 25 подразделений.");
             return;
         }
 
-        // Abstract turn-based battle: no real-world tactics or weapon detail.
-        int attackPower = attacker.Troops + attacker.Tanks * 12 + attacker.Ai * 3 + random.Next(0, 25);
-        int defensePower = defender.Troops + defender.Tanks * 14 + defender.Ai * 4 + random.Next(0, 25);
-        attacker.AtWar = defender.AtWar = true;
-        attacker.Troops = Math.Max(0, attacker.Troops - Math.Max(3, defensePower / 18));
-        defender.Troops = Math.Max(0, defender.Troops - Math.Max(3, attackPower / 16));
+        // Turn-based fictional strategy calculation. A victory captures a share of territory.
+        int attackPower = attacker.Troops * 2 + attacker.Tanks * 34 + attacker.Ai * 20 +
+            attacker.Factories * 15 + attacker.Academies * 8 + attacker.Education * 2 + random.Next(0, 100);
+        int defensePower = defender.Troops * 2 + defender.Tanks * 40 + defender.Ai * 24 +
+            defender.Factories * 20 + defender.Academies * 10 + defender.Education * 2 +
+            250 + random.Next(0, 180);
 
-        if (attackPower > defensePower && defender.Troops == 0)
+        attacker.AtWar = defender.AtWar = true;
+        attacker.Troops = Math.Max(0, attacker.Troops - Math.Max(8, defensePower / 55));
+        defender.Troops = Math.Max(0, defender.Troops - Math.Max(8, attackPower / 60));
+        attacker.WarCooldownMonths = 2;
+
+        if (attackPower > defensePower)
         {
-            long capturedFunds = defender.Wealth / 10;
-            attacker.Wealth = GameRules.AddClamped(attacker.Wealth, capturedFunds, GameRules.MaxMoney);
-            defender.Wealth -= capturedFunds;
-            Log($"Победа в конфликте с {defender.Name}. Противник отступил; часть ресурсов перешла победителю.");
-            defender.AtWar = false;
-        }
-        else if (attackPower > defensePower)
-        {
-            Log($"Наступление против {defender.Name} успешно, но конфликт продолжается.");
+            double landTaken = Math.Min(0.20, 1.0 - defender.OccupationPercent);
+            if (landTaken > 0.001)
+            {
+                defender.OccupationPercent += landTaken;
+                defender.OccupierIndex = player;
+                long funds = Math.Max(0, (long)(defender.Wealth * landTaken));
+                long people = Math.Max(0, (long)(defender.Population * landTaken));
+                long specialists = Math.Max(0, (long)(defender.Coders * landTaken));
+                defender.Wealth -= funds;
+                defender.Population -= people;
+                defender.Coders -= specialists;
+                attacker.Wealth = GameRules.AddClamped(attacker.Wealth, funds, GameRules.MaxMoney);
+                attacker.Population = GameRules.AddClamped(attacker.Population, people, GameRules.MaxPopulation);
+                attacker.Coders = GameRules.AddClamped(attacker.Coders, specialists, GameRules.MaxCoders);
+                Log($"Победа над {defender.Name}: захвачено {landTaken:P0} её территории. Передано {Cash(funds)}, жителей: {Num(people)}, специалистов: {Num(specialists)}.");
+            }
+
+            if (defender.OccupationPercent >= 0.999)
+            {
+                defender.OccupationPercent = 1;
+                attacker.Wealth = GameRules.AddClamped(attacker.Wealth, defender.Wealth, GameRules.MaxMoney);
+                attacker.Population = GameRules.AddClamped(attacker.Population, defender.Population, GameRules.MaxPopulation);
+                attacker.Coders = GameRules.AddClamped(attacker.Coders, defender.Coders, GameRules.MaxCoders);
+                defender.Wealth = 0;
+                defender.Population = 0;
+                defender.Coders = 0;
+                defender.AtWar = false;
+                Log($"{defender.Name} полностью присоединена к {attacker.Name}. Все оставшиеся ресурсы интегрированы.");
+            }
         }
         else
         {
-            Log($"Оборона {defender.Name} устояла. Армия понесла потери.");
+            Log($"Оборона {defender.Name} отбила наступление. Сила обороны: {defensePower:N0}, сила наступления: {attackPower:N0}.");
         }
 
         UpdateUi();
@@ -539,6 +571,8 @@ public partial class MainWindow : Window
 
         foreach (Nation country in nations)
         {
+            if (country.WarCooldownMonths > 0) country.WarCooldownMonths--;
+            if (country.RebellionCooldownMonths > 0) country.RebellionCooldownMonths--;
             country.Wealth = GameRules.AddClamped(country.Wealth, country.Income, GameRules.MaxMoney);
             // Autonomous countries recruit gradually from their economic base.
             if (country.Troops < 500 && country.Wealth > 500)
@@ -552,6 +586,60 @@ public partial class MainWindow : Window
             long addedSpecialists = specialistGrowth >= GameRules.MaxCoders
                 ? GameRules.MaxCoders : Math.Max(0, (long)specialistGrowth);
             country.Coders = GameRules.AddClamped(country.Coders, addedSpecialists, GameRules.MaxCoders);
+
+            // Occupied populations may rebel when living standards and autonomy are low.
+            if (country.OccupationPercent >= 0.20 && country.OccupierIndex >= 0 &&
+                country.OccupierIndex < nations.Count && country.RebellionCooldownMonths == 0)
+            {
+                double unrest = Math.Clamp(country.OccupationPercent * 0.75 + (100 - country.Life) / 220.0, 0, 0.85);
+                if (random.NextDouble() < unrest * 0.10)
+                {
+                    double liberated = Math.Min(0.18, country.OccupationPercent);
+                    country.OccupationPercent -= liberated;
+                    long people = Math.Min(country.Population / 18, 75_000);
+                    long funds = Math.Min(country.Wealth / 10, 180_000);
+                    country.Population = GameRules.AddClamped(country.Population, people, GameRules.MaxPopulation);
+                    country.Wealth = GameRules.AddClamped(country.Wealth, funds, GameRules.MaxMoney);
+                    Nation occupier = nations[country.OccupierIndex];
+                    occupier.Population = Math.Max(0, occupier.Population - people);
+                    occupier.Wealth = Math.Max(0, occupier.Wealth - funds);
+                    country.Life = Math.Max(15, country.Life - 4);
+                    country.RebellionCooldownMonths = 8;
+                    if (country.OccupationPercent < 0.01) { country.OccupationPercent = 0; country.OccupierIndex = -1; }
+                    Log($"Восстание в {country.Name}: освобождено {liberated:P0} территории. Оккупант потерял часть населения и казны.");
+                }
+            }
+
+            // Rival AI nations invest in research, industry, education and their armed forces.
+            if (country.Name != nations[player].Name && country.Wealth > 3_000 && random.NextDouble() < 0.30)
+            {
+                int choice = random.Next(5);
+                if (choice == 0 && country.Ai < 25)
+                {
+                    long cost = GameRules.GetUpgradeCost("ai", country.Ai);
+                    if (country.Wealth >= cost) { country.Ai++; country.Wealth -= cost; }
+                }
+                else if (choice == 1 && country.Factories < 35)
+                {
+                    long cost = GameRules.GetUpgradeCost("factory", country.Factories);
+                    if (country.Wealth >= cost) { country.Factories++; country.Wealth -= cost; }
+                }
+                else if (choice == 2 && country.Academies < 35)
+                {
+                    long cost = GameRules.GetUpgradeCost("academy", country.Academies);
+                    if (country.Wealth >= cost) { country.Academies++; country.Wealth -= cost; }
+                }
+                else if (choice == 3 && country.Schools < 45)
+                {
+                    long cost = GameRules.GetUpgradeCost("school", country.Schools);
+                    if (country.Wealth >= cost) { country.Schools++; country.Wealth -= cost; country.Education = Math.Min(100, country.Education + 2); }
+                }
+                else if (choice == 4 && country.Troops < 900 && country.Wealth >= 700)
+                {
+                    country.Troops += 20;
+                    country.Wealth -= 700;
+                }
+            }
         }
 
         if (random.NextDouble() < .22)
@@ -643,6 +731,10 @@ public partial class MainWindow : Window
         public int Tanks { get; set; }
         public int Troops { get; set; }
         public bool AtWar { get; set; }
+        public double OccupationPercent { get; set; }
+        public int OccupierIndex { get; set; } = -1;
+        public int WarCooldownMonths { get; set; }
+        public int RebellionCooldownMonths { get; set; }
     }
 
     private static readonly JsonSerializerOptions BackupJsonOptions = new() { WriteIndented = true };
@@ -677,7 +769,9 @@ public partial class MainWindow : Window
                 Name = n.Name, Population = n.Population, Coders = n.Coders,
                 Education = n.Education, Life = n.Life, Wealth = n.Wealth, Ai = n.Ai,
                 Schools = n.Schools, Roads = n.Roads, Academies = n.Academies,
-                Factories = n.Factories, Tanks = n.Tanks, Troops = n.Troops, AtWar = n.AtWar
+                Factories = n.Factories, Tanks = n.Tanks, Troops = n.Troops, AtWar = n.AtWar,
+                OccupationPercent = n.OccupationPercent, OccupierIndex = n.OccupierIndex,
+                WarCooldownMonths = n.WarCooldownMonths, RebellionCooldownMonths = n.RebellionCooldownMonths
             }).ToList(),
             Events = EventList.Items.Cast<object>().Select(item => item.ToString() ?? "").ToList()
         };
@@ -732,6 +826,10 @@ public partial class MainWindow : Window
                 nation.Tanks = Math.Clamp(saved.Tanks, 0, 100_000);
                 nation.Troops = Math.Clamp(saved.Troops, 0, 1_000_000);
                 nation.AtWar = saved.AtWar;
+                nation.OccupationPercent = Math.Clamp(saved.OccupationPercent, 0, 1);
+                nation.OccupierIndex = saved.OccupierIndex >= 0 && saved.OccupierIndex < nations.Count ? saved.OccupierIndex : -1;
+                nation.WarCooldownMonths = Math.Clamp(saved.WarCooldownMonths, 0, 120);
+                nation.RebellionCooldownMonths = Math.Clamp(saved.RebellionCooldownMonths, 0, 120);
             }
             player = backup.Player;
             selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;
