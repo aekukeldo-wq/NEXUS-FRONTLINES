@@ -21,3 +21,8 @@ Console.WriteLine("All game-rule tests passed.");
 AssertEqual(0L, GameRules.AddClamped(10, long.MinValue, 1_000), "lower clamp without overflow");
 AssertEqual(1_000L, GameRules.AddClamped(10, long.MaxValue, 1_000), "upper clamp without overflow");
 AssertEqual(0, GameRules.AddClampedInt(10, int.MinValue), "integer lower clamp without overflow");
+
+AssertEqual(0L, GameRules.AddClamped(long.MinValue, -1, 1_000), "negative long value remains clamped");
+AssertEqual(0, GameRules.AddClampedInt(int.MinValue, -1), "negative int value remains clamped");
+AssertEqual(0L, GameRules.AddClamped(0, long.MinValue, 1_000), "zero plus minimum long");
+AssertEqual(0, GameRules.AddClampedInt(0, int.MinValue), "zero plus minimum int");

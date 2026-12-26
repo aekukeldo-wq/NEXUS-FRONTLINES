@@ -94,9 +94,14 @@ internal static class GameRules
 
     public static long AddClamped(long value, long delta, long maximum)
     {
-        if (delta <= 0)
-            return delta < -value ? 0 : value + delta;
-        return delta >= maximum || value >= maximum - delta ? maximum : value + delta;
+        if (maximum <= 0 || value >= maximum) return Math.Max(0, maximum);
+        if (delta < 0)
+        {
+            if (value <= 0 || delta <= -value) return 0;
+            return value + delta;
+        }
+        if (delta == 0) return Math.Max(0, value);
+        return delta >= maximum - value ? maximum : value + delta;
     }
 
     public static int IncrementClamped(int value) =>
@@ -104,9 +109,14 @@ internal static class GameRules
 
     public static int AddClampedInt(int value, int delta, int maximum = int.MaxValue)
     {
-        if (delta <= 0)
-            return delta < -value ? 0 : value + delta;
-        return delta >= maximum || value >= maximum - delta ? maximum : value + delta;
+        if (maximum <= 0 || value >= maximum) return Math.Max(0, maximum);
+        if (delta < 0)
+        {
+            if (value <= 0 || delta <= -value) return 0;
+            return value + delta;
+        }
+        if (delta == 0) return Math.Max(0, value);
+        return delta >= maximum - value ? maximum : value + delta;
     }
 
     public static long GetUpgradeCost(string key, int currentLevel)
@@ -497,21 +507,43 @@ public partial class MainWindow : Window
     private void BuildRegionNeighborCache()
     {
         regionNeighbors.Clear();
+        const double neighborDistanceSquared = .0035;
+        double cellSize = Math.Sqrt(neighborDistanceSquared);
+        var buckets = new Dictionary<(int X, int Y), List<int>>();
+
         for (int i = 0; i < regions.Count; i++)
             regionNeighbors[regions[i].Id] = new List<int>(6);
 
+        // Only the current and eight surrounding buckets can contain a
+        // neighbor. The exact distance test is retained after candidate lookup.
         for (int i = 0; i < regions.Count; i++)
         {
-            Point a = new(regions[i].X, regions[i].Y);
-            int idA = regions[i].Id;
-            List<int> listA = regionNeighbors[idA];
-            for (int j = i + 1; j < regions.Count; j++)
+            RegionState region = regions[i];
+            int cellX = (int)Math.Floor(region.X / cellSize);
+            int cellY = (int)Math.Floor(region.Y / cellSize);
+            List<int> neighbors = regionNeighbors[region.Id];
+
+            for (int offsetY = -1; offsetY <= 1; offsetY++)
+            for (int offsetX = -1; offsetX <= 1; offsetX++)
             {
-                if (DistanceSquared(a, new Point(regions[j].X, regions[j].Y)) >= .0035) continue;
-                int idB = regions[j].Id;
-                listA.Add(idB);
-                regionNeighbors[idB].Add(idA);
+                if (!buckets.TryGetValue((cellX + offsetX, cellY + offsetY), out List<int>? candidates))
+                    continue;
+
+                foreach (int candidateIndex in candidates)
+                {
+                    RegionState candidate = regions[candidateIndex];
+                    if (DistanceSquared(new Point(region.X, region.Y),
+                        new Point(candidate.X, candidate.Y)) >= neighborDistanceSquared)
+                        continue;
+
+                    neighbors.Add(candidate.Id);
+                    regionNeighbors[candidate.Id].Add(region.Id);
+                }
             }
+
+            if (!buckets.TryGetValue((cellX, cellY), out List<int>? bucket))
+                buckets[(cellX, cellY)] = bucket = new List<int>();
+            bucket.Add(i);
         }
     }
 
