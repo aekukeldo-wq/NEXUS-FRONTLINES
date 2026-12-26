@@ -209,9 +209,9 @@
                         </ListBox>
                         <StackPanel Grid.Row="2">
                             <UniformGrid Columns="2">
-                                <Button Content="Сохранить бэкап" MinHeight="36" Click="SaveBackup_Click"
+                                <Button Content="Создать копию" MinHeight="36" Click="SaveBackup_Click"
                                         Background="{DynamicResource Theme.PositiveButton}" ToolTip="Сохранить кампанию в файл на этом компьютере"/>
-                                <Button Content="Загрузить бэкап" MinHeight="36" Click="LoadBackup_Click"
+                                <Button Content="Мои миры / бэкапы" MinHeight="36" Click="LoadBackup_Click"
                                         Background="{DynamicResource Theme.SecondaryButton}" ToolTip="Восстановить кампанию из файла"/>
                             </UniformGrid>
                             <Button x:Name="PauseButton" Content="Пауза" MinHeight="36" Click="Pause_Click"/>
