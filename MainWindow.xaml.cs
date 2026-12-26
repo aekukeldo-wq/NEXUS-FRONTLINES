@@ -379,7 +379,7 @@ public partial class MainWindow : Window
             ctx.PolyLineTo(EuropeOutline.Skip(1).Select(Screen).ToList(), true, false);
         }
         land.Freeze();
-        MapCanvas.Children.Add(new Path { Data = land, Fill = new SolidColorBrush(Color.FromRgb(224,222,204)),
+        MapCanvas.Children.Add(new System.Windows.Shapes.Path { Data = land, Fill = new SolidColorBrush(Color.FromRgb(224,222,204)),
             Stroke = new SolidColorBrush(Color.FromRgb(95,112,111)), StrokeThickness = 2, IsHitTestVisible = false });
 
         for (int i = 0; i < regions.Count; i++)
@@ -396,7 +396,7 @@ public partial class MainWindow : Window
                 ctx.BeginFigure(Screen(cell[0]), true, true);
                 ctx.PolyLineTo(cell.Skip(1).Select(Screen).ToList(), true, false);
             }
-            var shape = new Path
+            var shape = new System.Windows.Shapes.Path
             {
                 Data = new CombinedGeometry(GeometryCombineMode.Intersect, geometry, land),
                 Fill = new SolidColorBrush(nations[region.Owner].Color),
