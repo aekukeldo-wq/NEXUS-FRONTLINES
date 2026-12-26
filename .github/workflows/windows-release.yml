@@ -75,7 +75,8 @@ jobs:
           tag_name: "v0.3.${{ github.run_number }}"
           name: "NEXUS: FRONTLINES v0.3.${{ github.run_number }} — Native Windows"
           target_commitish: "${{ github.sha }}"
-          generate_release_notes: true
+          generate_release_notes: false
+          body: ""
           prerelease: true
           fail_on_unmatched_files: true
           files: |
