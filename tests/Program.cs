@@ -27,7 +27,7 @@ AssertEqual(0, GameRules.AddClampedInt(int.MinValue, -1), "negative int value re
 AssertEqual(0L, GameRules.AddClamped(0, long.MinValue, 1_000), "zero plus minimum long");
 AssertEqual(0, GameRules.AddClampedInt(0, int.MinValue), "zero plus minimum int");
 
-AssertEqual(0L, GameRules.AddClamped(-10, 5, 1_000), "negative value is normalized");
+AssertEqual(5L, GameRules.AddClamped(-10, 5, 1_000), "negative value is normalized before addition");
 AssertEqual(999L, GameRules.AddClamped(998, 1, 1_000), "one below maximum");
 AssertEqual(1_000L, GameRules.AddClamped(999, 1, 1_000), "exact upper clamp");
-AssertEqual(0, GameRules.AddClampedInt(-1, 1), "negative integer value is normalized");
+AssertEqual(1, GameRules.AddClampedInt(-1, 1), "negative integer value is normalized before addition");

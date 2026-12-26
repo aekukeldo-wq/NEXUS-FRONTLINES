@@ -94,13 +94,14 @@ internal static class GameRules
 
     public static long AddClamped(long value, long delta, long maximum)
     {
-        if (maximum <= 0 || value >= maximum) return Math.Max(0, maximum);
+        if (maximum <= 0) return 0;
+        value = Math.Clamp(value, 0, maximum);
         if (delta < 0)
         {
-            if (value <= 0 || delta <= -value) return 0;
+            if (value == 0 || delta <= -value) return 0;
             return value + delta;
         }
-        if (delta == 0) return Math.Max(0, value);
+        if (delta == 0) return value;
         return delta >= maximum - value ? maximum : value + delta;
     }
 
@@ -109,13 +110,14 @@ internal static class GameRules
 
     public static int AddClampedInt(int value, int delta, int maximum = int.MaxValue)
     {
-        if (maximum <= 0 || value >= maximum) return Math.Max(0, maximum);
+        if (maximum <= 0) return 0;
+        value = Math.Clamp(value, 0, maximum);
         if (delta < 0)
         {
-            if (value <= 0 || delta <= -value) return 0;
+            if (value == 0 || delta <= -value) return 0;
             return value + delta;
         }
-        if (delta == 0) return Math.Max(0, value);
+        if (delta == 0) return value;
         return delta >= maximum - value ? maximum : value + delta;
     }
 
