@@ -508,17 +508,7 @@ public partial class MainWindow : Window
         double width = MapCanvas.ActualWidth, height = MapCanvas.ActualHeight;
         MapCanvas.RenderTransform = new MatrixTransform(new Matrix(mapZoom, 0, 0, mapZoom, mapPan.X, mapPan.Y));
         bool sizeChanged = Math.Abs(width - lastMapWidth) > .5 || Math.Abs(height - lastMapHeight) > .5;
-        if (!mapNeedsRebuild && !sizeChanged)
-        {
-            foreach (RegionState region in regions)
-            {
-                if (!regionShapes.TryGetValue(region.Id, out System.Windows.Shapes.Path? shape)) continue;
-                shape.Fill = new SolidColorBrush(region.Owner >= 0 ? nations[region.Owner].Color : Color.FromRgb(178,184,176));
-                shape.Stroke = selectedRegion == region.Id ? Brushes.White : new SolidColorBrush(Color.FromRgb(43,61,69));
-                shape.StrokeThickness = selectedRegion == region.Id ? 2.2 : .55;
-            }
-            return;
-        }
+        if (!mapNeedsRebuild && !sizeChanged) return;
 
         mapNeedsRebuild = false;
         lastMapWidth = width;
@@ -579,9 +569,17 @@ public partial class MainWindow : Window
             };
             shape.MouseLeftButtonDown += (_, args) =>
             {
+                int previousRegion = selectedRegion;
                 selectedRegion = (int)shape.Tag;
+                if (previousRegion >= 0 && regionShapes.TryGetValue(previousRegion, out System.Windows.Shapes.Path? previousShape))
+                {
+                    previousShape.Stroke = new SolidColorBrush(Color.FromRgb(43,61,69));
+                    previousShape.StrokeThickness = .55;
+                }
+                shape.Stroke = Brushes.White;
+                shape.StrokeThickness = 2.2;
                 selected = regions[selectedRegion].Owner >= 0 ? regions[selectedRegion].Owner : -1;
-                DrawMap(); UpdateUi(); args.Handled = true;
+                UpdateUi(); args.Handled = true;
             };
             regionShapes[region.Id] = shape;
             MapCanvas.Children.Add(shape);
@@ -1107,7 +1105,7 @@ public partial class MainWindow : Window
         if (month % 4 == 0) RunRegionalAiTurn();
         UpdateUi();
         DrawMap();
-        SaveAutosave();
+        if (month % 4 == 0) SaveAutosave();
     }
 
     private void RunRegionalAiTurn()
