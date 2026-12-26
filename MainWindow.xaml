@@ -159,6 +159,10 @@
                             <Button Content="Улучшить ИИ · $450" Tag="ai" Click="Build_Click"/>
                             <Button Content="Техника · $400" Tag="tank" Click="Build_Click"/>
                         </UniformGrid>
+                        <TextBlock x:Name="RegionInfoText" Foreground="{DynamicResource Theme.Accent}"
+                                   TextWrapping="Wrap" Margin="4,7,4,0" FontSize="11" FontWeight="SemiBold"/>
+                        <Button x:Name="RegionUpgradeButton" Content="Развить выбранный регион" Click="RegionUpgrade_Click"
+                                MinHeight="34" Background="{DynamicResource Theme.PositiveButton}"/>
                         <TextBlock x:Name="BuildDetailsText" Foreground="{DynamicResource Theme.MutedText}"
                                    TextWrapping="Wrap" Margin="4,6,4,0" FontSize="11" LineHeight="15"/>
                         <TextBlock x:Name="BuildingsText" Foreground="{DynamicResource Theme.MutedText}"
