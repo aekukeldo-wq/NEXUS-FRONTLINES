@@ -14,6 +14,10 @@
         <SolidColorBrush x:Key="Theme.Text" Color="#E8F0F4"/>
         <SolidColorBrush x:Key="Theme.MutedText" Color="#9FB4C0"/>
         <SolidColorBrush x:Key="Theme.ListBackground" Color="#111F2A"/>
+        <SolidColorBrush x:Key="Theme.Accent" Color="#79D9BC"/>
+        <SolidColorBrush x:Key="Theme.ButtonHover" Color="#356078"/>
+        <SolidColorBrush x:Key="Theme.ButtonPressed" Color="#1B394A"/>
+        <SolidColorBrush x:Key="Theme.MapBackground" Color="#DCE6D8"/>
         <Style TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource Theme.Text}"/>
             <Setter Property="Background" Value="{DynamicResource Theme.ButtonBackground}"/>
@@ -35,10 +39,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#356078"/>
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Theme.ButtonHover}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#1B394A"/>
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Theme.ButtonPressed}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Surface" Property="Opacity" Value="0.38"/>
@@ -74,7 +78,7 @@
     </Window.Resources>
     <Grid Margin="10">
         <Grid.RowDefinitions>
-            <RowDefinition Height="64"/>
+            <RowDefinition Height="72"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <Border Background="{DynamicResource Theme.PanelBackground}" CornerRadius="9" Padding="10,7" Margin="0,0,0,10">
@@ -83,16 +87,16 @@
                     <Button x:Name="ThemeButton" Content="Светлая тема" Click="ThemeToggle_Click"
                             Padding="10,6" Margin="4,0,8,0"/>
                     <TextBlock x:Name="TurnLabel" Text="Выбор государства"
-                               VerticalAlignment="Center" FontSize="13" Foreground="#79D9BC"
+                               VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource Theme.Accent}"
                                Margin="8,0,4,0"/>
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="NEXUS: FRONTLINES" FontSize="19" FontWeight="Bold"
-                               Foreground="#F1F6F8"/>
+                               Foreground="{DynamicResource Theme.Text}"/>
                     <TextBlock Text="Глобальная стратегия · Windows · казна в долларах ($)"
                                Foreground="{DynamicResource Theme.MutedText}" FontSize="10"/>
                     <TextBlock x:Name="VersionLabel" Text="Версия 0.3.48"
-                               Foreground="#79D9BC" FontSize="10" FontWeight="SemiBold"/>
+                               Foreground="{DynamicResource Theme.Accent}" FontSize="10" FontWeight="SemiBold"/>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -101,11 +105,11 @@
                 <ColumnDefinition Width="*" MinWidth="420"/>
                 <ColumnDefinition Width="320" MinWidth="285"/>
             </Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Background="#DCE6D8" CornerRadius="9"
+            <Border Grid.Column="0" Background="{DynamicResource Theme.MapBackground}" CornerRadius="9"
                     Margin="0,0,10,0" ClipToBounds="True">
-                <Canvas x:Name="MapCanvas" Background="#DCE6D8" ClipToBounds="True"/>
+                <Canvas x:Name="MapCanvas" Background="{DynamicResource Theme.MapBackground}" ClipToBounds="True"/>
             </Border>
-            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto"
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Hidden"
                           HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
             <Grid>
                 <Grid.RowDefinitions>
@@ -118,7 +122,7 @@
                         Padding="9" Margin="0,0,0,7">
                     <StackPanel>
                         <TextBlock x:Name="CountryTitle" Text="Государство не выбрано"
-                                   Foreground="#79D9BC" FontWeight="Bold" FontSize="14"
+                                   Foreground="{DynamicResource Theme.Accent}" FontWeight="Bold" FontSize="14"
                                    TextWrapping="Wrap" Margin="0,0,0,9"/>
                         <UniformGrid Columns="2">
                             <StackPanel Margin="3"><TextBlock Text="Казна" Foreground="{DynamicResource Theme.MutedText}" FontSize="11"/><TextBlock x:Name="MoneyText" FontSize="18" FontWeight="SemiBold"/></StackPanel>
@@ -133,7 +137,7 @@
                 <Border Grid.Row="1" Background="{DynamicResource Theme.CardBackground}" CornerRadius="8"
                         Padding="8" Margin="0,0,0,7">
                     <StackPanel>
-                        <TextBlock Text="РАЗВИТИЕ ВЫБРАННОЙ СТРАНЫ" Foreground="#79D9BC"
+                        <TextBlock Text="РАЗВИТИЕ ВЫБРАННОЙ СТРАНЫ" Foreground="{DynamicResource Theme.Accent}"
                                    FontWeight="Bold" FontSize="11" Margin="3,0,0,4"/>
                         <UniformGrid x:Name="DevelopmentPanel" Columns="2">
                             <Button Content="Школа · $300" Tag="school" Click="Build_Click"/>
@@ -143,16 +147,16 @@
                             <Button Content="Улучшить ИИ · $450" Tag="ai" Click="Build_Click"/>
                             <Button Content="Техника · $400" Tag="tank" Click="Build_Click"/>
                         </UniformGrid>
-                        <TextBlock x:Name="BuildDetailsText" Foreground="#C5D5DC"
+                        <TextBlock x:Name="BuildDetailsText" Foreground="{DynamicResource Theme.MutedText}"
                                    TextWrapping="Wrap" Margin="4,5,4,0" FontSize="10"/>
-                        <TextBlock x:Name="BuildingsText" Foreground="#A9BBC7"
+                        <TextBlock x:Name="BuildingsText" Foreground="{DynamicResource Theme.MutedText}"
                                    TextWrapping="Wrap" Margin="4,5,4,0" FontSize="11"/>
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="2" Background="{DynamicResource Theme.CardBackground}" CornerRadius="8"
                         Padding="8" Margin="0,0,0,7">
                     <StackPanel>
-                        <TextBlock Text="ИНФОРМАЦИЯ О СТРАНЕ" Foreground="#79D9BC"
+                        <TextBlock Text="ИНФОРМАЦИЯ О СТРАНЕ" Foreground="{DynamicResource Theme.Accent}"
                                    FontWeight="Bold" FontSize="11"/>
                         <TextBlock x:Name="SelectedInfo" Text="Выбери государство на карте."
                                    TextWrapping="Wrap" Margin="0,6,0,0" FontSize="11"/>
@@ -167,7 +171,7 @@
                             <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        <TextBlock Text="СОБЫТИЯ" Foreground="#79D9BC"
+                        <TextBlock Text="СОБЫТИЯ" Foreground="{DynamicResource Theme.Accent}"
                                    FontWeight="Bold" FontSize="11" Margin="3,0,0,5"/>
                         <ListBox x:Name="EventList" Grid.Row="1" MinHeight="70">
                             <ListBox.ItemTemplate>

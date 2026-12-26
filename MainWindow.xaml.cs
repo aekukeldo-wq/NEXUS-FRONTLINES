@@ -130,6 +130,10 @@ public partial class MainWindow : Window
         SetThemeBrush("Theme.Text", lightTheme ? "#1B2B35" : "#E8F0F4");
         SetThemeBrush("Theme.MutedText", lightTheme ? "#536A77" : "#9FB4C0");
         SetThemeBrush("Theme.ListBackground", lightTheme ? "#EAF0F4" : "#111F2A");
+        SetThemeBrush("Theme.Accent", lightTheme ? "#237A65" : "#79D9BC");
+        SetThemeBrush("Theme.ButtonHover", lightTheme ? "#C6D9E2" : "#356078");
+        SetThemeBrush("Theme.ButtonPressed", lightTheme ? "#B2C9D4" : "#1B394A");
+        SetThemeBrush("Theme.MapBackground", lightTheme ? "#E4ECE6" : "#263B43");
         ThemeButton.Content = lightTheme ? "Тёмная тема" : "Светлая тема";
     }
 
