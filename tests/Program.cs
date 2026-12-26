@@ -17,3 +17,7 @@ AssertEqual(345L, GameRules.GetUpgradeCost("school", 1), "school next-level cost
 AssertEqual(0L, GameRules.GetUpgradeCost("unknown", 0), "unknown upgrade key");
 AssertEqual(GameRules.MaxMoney, GameRules.GetUpgradeCost("ai", 100_000), "upgrade cost upper bound");
 Console.WriteLine("All game-rule tests passed.");
+
+AssertEqual(0L, GameRules.AddClamped(10, long.MinValue, 1_000), "lower clamp without overflow");
+AssertEqual(1_000L, GameRules.AddClamped(10, long.MaxValue, 1_000), "upper clamp without overflow");
+AssertEqual(0, GameRules.AddClampedInt(10, int.MinValue), "integer lower clamp without overflow");

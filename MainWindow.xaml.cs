@@ -94,8 +94,9 @@ internal static class GameRules
 
     public static long AddClamped(long value, long delta, long maximum)
     {
-        if (delta <= 0) return Math.Max(0, value + delta);
-        return value >= maximum - delta ? maximum : value + delta;
+        if (delta <= 0)
+            return delta < -value ? 0 : value + delta;
+        return delta >= maximum || value >= maximum - delta ? maximum : value + delta;
     }
 
     public static int IncrementClamped(int value) =>
@@ -103,8 +104,9 @@ internal static class GameRules
 
     public static int AddClampedInt(int value, int delta, int maximum = int.MaxValue)
     {
-        if (delta <= 0) return Math.Max(0, value + delta);
-        return value >= maximum - delta ? maximum : value + delta;
+        if (delta <= 0)
+            return delta < -value ? 0 : value + delta;
+        return delta >= maximum || value >= maximum - delta ? maximum : value + delta;
     }
 
     public static long GetUpgradeCost(string key, int currentLevel)
@@ -162,6 +164,7 @@ public partial class MainWindow : Window
     private bool paused = true;
 
     private readonly List<List<Point>> landPolygons = new();
+    private readonly List<Rect> landPolygonBounds = new();
     private GeometryGroup? landGeometry;
     private readonly List<Point[]> regionCells = new();
     private readonly List<Geometry> regionGeometries = new();
@@ -259,6 +262,7 @@ public partial class MainWindow : Window
     private void LoadEuropeLand()
     {
         landPolygons.Clear();
+        landPolygonBounds.Clear();
         using Stream stream = System.Reflection.Assembly.GetExecutingAssembly()
             .GetManifestResourceStream("NexusFrontlines.europe-land.json")
             ?? throw new InvalidOperationException("Не найден файл географии Европы.");
@@ -273,7 +277,15 @@ public partial class MainWindow : Window
                     lat < MinLatitude - 2 || lat > MaxLatitude + 2) continue;
                 ring.Add(GeoToMap(lon, lat));
             }
-            if (ring.Count >= 3) landPolygons.Add(ring);
+            if (ring.Count >= 3)
+            {
+                landPolygons.Add(ring);
+                double minX = ring.Min(point => point.X);
+                double minY = ring.Min(point => point.Y);
+                double maxX = ring.Max(point => point.X);
+                double maxY = ring.Max(point => point.Y);
+                landPolygonBounds.Add(new Rect(minX, minY, maxX - minX, maxY - minY));
+            }
         }
         if (landPolygons.Count < 20)
             throw new InvalidOperationException("География Европы загружена не полностью.");
@@ -281,8 +293,13 @@ public partial class MainWindow : Window
 
     private bool IsLand(Point point)
     {
-        foreach (List<Point> polygon in landPolygons)
+        // Reject polygons by their cached axis-aligned bounds before running the
+        // comparatively expensive ray-crossing test. Most European land rings
+        // do not overlap a given lattice point, so this avoids scanning vertices.
+        for (int polygonIndex = 0; polygonIndex < landPolygons.Count; polygonIndex++)
         {
+            if (!landPolygonBounds[polygonIndex].Contains(point)) continue;
+            List<Point> polygon = landPolygons[polygonIndex];
             bool inside = false;
             for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
             {
