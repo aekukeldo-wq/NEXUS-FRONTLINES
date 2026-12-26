@@ -1,6 +1,6 @@
 {
   "name": "nexus-frontlines",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "NEXUS: FRONTLINES - 2D nation strategy prototype",
   "main": "main.js",
   "author": "NEXUS: FRONTLINES",
@@ -28,14 +28,17 @@
       "target": [
         "nsis",
         "portable"
-      ],
-      "artifactName": "${productName}-${version}-${arch}.${ext}"
+      ]
     },
     "nsis": {
+      "artifactName": "NEXUS-FRONTLINES-${version}-setup-${arch}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "portable": {
+      "artifactName": "NEXUS-FRONTLINES-${version}-portable-${arch}.${ext}"
     }
   }
 }
