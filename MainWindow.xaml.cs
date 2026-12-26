@@ -115,6 +115,16 @@ public partial class MainWindow : Window
     };
 
     private bool lightTheme;
+    private double mapZoom = 1.0;
+    private Vector mapPan = new(0, 0);
+    private bool isPanning;
+    private Point panStart;
+    private Vector panOrigin;
+    private bool restoringAutosave;
+
+    private string AutosavePath => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "NEXUS FRONTLINES", "autosave.json");
 
     private static bool AreNeighbors(int a, int b) =>
         a >= 0 && a < 8 && b >= 0 && b < 8 && a != b &&
@@ -202,10 +212,27 @@ public partial class MainWindow : Window
         Loaded += (_, _) =>
         {
             DrawMap();
-            UpdateUi();
-            NewGame_Click(this, new RoutedEventArgs());
+            if (TryLoadAutosave())
+            {
+                paused = false;
+                PauseButton.Content = "Пауза";
+                timer.Start();
+                Log("Автоматическое сохранение восстановлено. Кампания продолжается.");
+                UpdateUi();
+                DrawMap();
+            }
+            else
+            {
+                UpdateUi();
+                NewGame_Click(this, new RoutedEventArgs());
+            }
         };
         SizeChanged += (_, _) => DrawMap();
+        Closing += (_, _) =>
+        {
+            timer.Stop();
+            if (player >= 0 && player < nations.Count) SaveAutosave();
+        };
         Closed += (_, _) => timer.Stop();
         VersionLabel.Text = "Версия " + (System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0");
         CreateInitialNations();
@@ -253,6 +280,7 @@ public partial class MainWindow : Window
             return;
 
         MapCanvas.Children.Clear();
+        MapCanvas.RenderTransform = new MatrixTransform(new Matrix(mapZoom, 0, 0, mapZoom, mapPan.X, mapPan.Y));
         double width = MapCanvas.ActualWidth;
         double height = MapCanvas.ActualHeight;
         const double inset = 12;
@@ -317,6 +345,42 @@ public partial class MainWindow : Window
         }
     }
 
+
+    private void MapCanvas_MouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs args)
+    {
+        Point cursor = args.GetPosition(MapCanvas);
+        double oldZoom = mapZoom;
+        mapZoom = Math.Clamp(mapZoom * (args.Delta > 0 ? 1.15 : 1 / 1.15), 0.65, 3.5);
+        double ratio = mapZoom / oldZoom;
+        mapPan = new Vector(cursor.X - (cursor.X - mapPan.X) * ratio,
+                            cursor.Y - (cursor.Y - mapPan.Y) * ratio);
+        DrawMap();
+        args.Handled = true;
+    }
+
+    private void MapCanvas_MouseRightButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs args)
+    {
+        isPanning = true;
+        panStart = args.GetPosition(this);
+        panOrigin = mapPan;
+        MapCanvas.CaptureMouse();
+        args.Handled = true;
+    }
+
+    private void MapCanvas_MouseRightButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs args)
+    {
+        isPanning = false;
+        MapCanvas.ReleaseMouseCapture();
+        args.Handled = true;
+    }
+
+    private void MapCanvas_MouseMove(object sender, System.Windows.Input.MouseEventArgs args)
+    {
+        if (!isPanning || args.RightButton != System.Windows.Input.MouseButtonState.Pressed) return;
+        Point current = args.GetPosition(this);
+        mapPan = panOrigin + (current - panStart);
+        DrawMap();
+    }
 
     private void DrawOccupationOverlay(int regionIndex, Point[] points, Nation nation)
     {
@@ -763,6 +827,7 @@ public partial class MainWindow : Window
 
         UpdateUi();
         DrawMap();
+        SaveAutosave();
     }
 
     private static int GetUpgradeLevel(Nation country, string key) => key switch
@@ -854,6 +919,103 @@ public partial class MainWindow : Window
 
     private static readonly JsonSerializerOptions BackupJsonOptions = new() { WriteIndented = true };
 
+    private BackupData CreateBackupSnapshot()
+    {
+        return new BackupData
+        {
+            Player = player, Selected = selected, Month = month, Year = year, Paused = paused,
+            Nations = nations.Select(n => new NationBackup
+            {
+                Name = n.Name, Population = n.Population, Coders = n.Coders,
+                Education = n.Education, Life = n.Life, Wealth = n.Wealth, Ai = n.Ai,
+                Schools = n.Schools, Roads = n.Roads, Academies = n.Academies,
+                Factories = n.Factories, Tanks = n.Tanks, Troops = n.Troops, AtWar = n.AtWar,
+                OccupationPercent = n.OccupationPercent, OccupierIndex = n.OccupierIndex,
+                WarCooldownMonths = n.WarCooldownMonths, RebellionCooldownMonths = n.RebellionCooldownMonths,
+                OverlordIndex = n.OverlordIndex, BorderTanks = n.BorderTanks.ToArray()
+            }).ToList(),
+            Events = EventList.Items.Cast<object>().Select(item => item.ToString() ?? "").Take(25).ToList()
+        };
+    }
+
+    private void SaveAutosave()
+    {
+        if (restoringAutosave || player < 0 || player >= nations.Count) return;
+        try
+        {
+            string? directory = System.IO.Path.GetDirectoryName(AutosavePath);
+            if (string.IsNullOrEmpty(directory)) return;
+            Directory.CreateDirectory(directory);
+            string temporary = AutosavePath + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(CreateBackupSnapshot(), BackupJsonOptions));
+            File.Move(temporary, AutosavePath, true);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("NEXUS autosave failed: " + ex);
+        }
+    }
+
+    private bool TryLoadAutosave()
+    {
+        if (!File.Exists(AutosavePath)) return false;
+        try
+        {
+            BackupData? backup = JsonSerializer.Deserialize<BackupData>(File.ReadAllText(AutosavePath));
+            if (backup is null || backup.FormatVersion != 1 || backup.Nations.Count != 8 ||
+                backup.Player < 0 || backup.Player >= backup.Nations.Count ||
+                backup.Nations.Select(n => n.Name).Distinct(StringComparer.Ordinal).Count() != 8 ||
+                backup.Nations.Any(n => string.IsNullOrWhiteSpace(n.Name) || n.Population < 0 || n.Coders < 0 || n.Wealth < 0))
+                throw new InvalidDataException("Автосохранение имеет неверный формат.");
+
+            restoringAutosave = true;
+            CreateInitialNations();
+            foreach (NationBackup saved in backup.Nations)
+            {
+                Nation? nation = nations.FirstOrDefault(n => n.Name == saved.Name);
+                if (nation is null) throw new InvalidDataException("В автосохранении обнаружена неизвестная страна.");
+                nation.Population = Math.Clamp(saved.Population, 0, GameRules.MaxPopulation);
+                nation.Coders = Math.Clamp(saved.Coders, 0, GameRules.MaxCoders);
+                nation.Education = Math.Clamp(saved.Education, 0, 100);
+                nation.Life = Math.Clamp(saved.Life, 0, 100);
+                nation.Wealth = Math.Clamp(saved.Wealth, 0, GameRules.MaxMoney);
+                nation.Ai = Math.Clamp(saved.Ai, 0, 100_000);
+                nation.Schools = Math.Clamp(saved.Schools, 0, 100_000);
+                nation.Roads = Math.Clamp(saved.Roads, 0, 100_000);
+                nation.Academies = Math.Clamp(saved.Academies, 0, 100_000);
+                nation.Factories = Math.Clamp(saved.Factories, 0, 100_000);
+                nation.Tanks = Math.Clamp(saved.Tanks, 0, 100_000);
+                nation.Troops = Math.Clamp(saved.Troops, 0, 1_000_000);
+                nation.AtWar = saved.AtWar;
+                nation.OccupationPercent = Math.Clamp(saved.OccupationPercent, 0, 1);
+                nation.OccupierIndex = saved.OccupierIndex >= 0 && saved.OccupierIndex < nations.Count ? saved.OccupierIndex : -1;
+                nation.WarCooldownMonths = Math.Clamp(saved.WarCooldownMonths, 0, 120);
+                nation.RebellionCooldownMonths = Math.Clamp(saved.RebellionCooldownMonths, 0, 120);
+                nation.OverlordIndex = saved.OverlordIndex >= 0 && saved.OverlordIndex < nations.Count &&
+                    saved.OverlordIndex != nations.IndexOf(nation) ? saved.OverlordIndex : -1;
+                nation.BorderTanks = (saved.BorderTanks ?? Array.Empty<int>()).Take(8)
+                    .Select(v => Math.Clamp(v, 0, 1_000_000))
+                    .Concat(Enumerable.Repeat(0, 8)).Take(8).ToArray();
+            }
+            player = backup.Player;
+            selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;
+            month = Math.Clamp(backup.Month, 1, 12);
+            year = Math.Clamp(backup.Year, 1, int.MaxValue);
+            EventList.Items.Clear();
+            foreach (string entry in backup.Events.Take(25)) EventList.Items.Add(entry);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine("NEXUS autosave could not be restored: " + ex);
+            return false;
+        }
+        finally
+        {
+            restoringAutosave = false;
+        }
+    }
+
     private void SaveBackup_Click(object sender, RoutedEventArgs args)
     {
         if (player < 0 || player >= nations.Count)
@@ -875,22 +1037,7 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog(this) != true) return;
 
-        var backup = new BackupData
-        {
-            Player = player, Selected = selected, Month = month, Year = year,
-            Paused = paused,
-            Nations = nations.Select(n => new NationBackup
-            {
-                Name = n.Name, Population = n.Population, Coders = n.Coders,
-                Education = n.Education, Life = n.Life, Wealth = n.Wealth, Ai = n.Ai,
-                Schools = n.Schools, Roads = n.Roads, Academies = n.Academies,
-                Factories = n.Factories, Tanks = n.Tanks, Troops = n.Troops, AtWar = n.AtWar,
-                OccupationPercent = n.OccupationPercent, OccupierIndex = n.OccupierIndex,
-                WarCooldownMonths = n.WarCooldownMonths, RebellionCooldownMonths = n.RebellionCooldownMonths,
-                OverlordIndex = n.OverlordIndex, BorderTanks = n.BorderTanks.ToArray()
-            }).ToList(),
-            Events = EventList.Items.Cast<object>().Select(item => item.ToString() ?? "").ToList()
-        };
+        var backup = CreateBackupSnapshot();
         try
         {
             File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(backup, BackupJsonOptions));
@@ -1035,15 +1182,23 @@ public partial class MainWindow : Window
             PauseButton.Content = "Пауза";
             UpdateUi();
             DrawMap();
+            SaveAutosave();
         };
         panel.Children.Add(startButton);
         dialog.Content = panel;
-        dialog.ShowDialog();
-        if (player < 0)
+        bool? result = dialog.ShowDialog();
+        if (result != true && player < 0)
+        {
+            // Closing the first-run chooser exits the application cleanly; it cannot leave
+            // an invisible modal owner that appears frozen on the next launch.
+            Close();
+            return;
+        }
+        if (result != true && player >= 0)
         {
             paused = true;
             timer.Stop();
-            PauseButton.Content = "Пауза";
+            PauseButton.Content = "Продолжить";
         }
     }
 }
