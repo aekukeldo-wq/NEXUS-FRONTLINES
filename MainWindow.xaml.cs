@@ -130,7 +130,8 @@ public partial class MainWindow : Window
     private readonly List<List<Point>> landPolygons = new();
     private GeometryGroup? landGeometry;
     private readonly List<Point[]> regionCells = new();
-    private readonly Dictionary<int, System.Windows.Shapes.Path> regionShapes = new();
+    private readonly List<Geometry> regionHitGeometries = new();
+    private readonly Dictionary<int, List<int>> regionNeighbors = new();
     private bool mapNeedsRebuild = true;
     private double lastMapWidth = -1, lastMapHeight = -1;
     private static readonly (double Longitude, double Latitude)[] CapitalLocations =
@@ -300,6 +301,7 @@ public partial class MainWindow : Window
         }
         if (regions.Count < 250) throw new InvalidOperationException("Недостаточно регионов для карты Европы.");
         BuildRegionCells();
+        BuildRegionNeighborCache();
         mapNeedsRebuild = true;
         landGeometry = null;
     }
@@ -320,8 +322,21 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool AreRegionsNeighbors(RegionState a, RegionState b) =>
-        a.Id != b.Id && DistanceSquared(new Point(a.X, a.Y), new Point(b.X, b.Y)) < .018;
+    private void BuildRegionNeighborCache()
+    {
+        regionNeighbors.Clear();
+        for (int i = 0; i < regions.Count; i++) regionNeighbors[i] = new List<int>();
+        for (int i = 0; i < regions.Count; i++)
+        for (int j = i + 1; j < regions.Count; j++)
+        {
+            if (DistanceSquared(new Point(regions[i].X, regions[i].Y), new Point(regions[j].X, regions[j].Y)) >= .018) continue;
+            regionNeighbors[i].Add(j);
+            regionNeighbors[j].Add(i);
+        }
+    }
+
+    private bool AreRegionsNeighbors(RegionState a, RegionState b) =>
+        regionNeighbors.TryGetValue(a.Id, out List<int>? neighbors) && neighbors.Contains(b.Id);
 
 
     private bool IsPlayerControlled(int index) =>
@@ -514,7 +529,7 @@ public partial class MainWindow : Window
         lastMapWidth = width;
         lastMapHeight = height;
         MapCanvas.Children.Clear();
-        regionShapes.Clear();
+        regionHitGeometries.Clear();
         if (regionCells.Count != regions.Count) BuildRegionCells();
 
         double mw = Math.Max(1, width - 24), mh = Math.Max(1, height - 24);
@@ -544,6 +559,7 @@ public partial class MainWindow : Window
             IsHitTestVisible = false
         });
 
+        var ownerGeometries = Enumerable.Range(-1, nations.Count + 1).ToDictionary(owner => owner, _ => new GeometryGroup());
         for (int i = 0; i < regions.Count; i++)
         {
             RegionState region = regions[i];
@@ -556,47 +572,49 @@ public partial class MainWindow : Window
                 ctx.PolyLineTo(cell.Skip(1).Select(Screen).ToList(), true, false);
             }
             geometry.Freeze();
-            var shape = new System.Windows.Shapes.Path
-            {
-                Data = new CombinedGeometry(GeometryCombineMode.Intersect, geometry, land),
-                Fill = new SolidColorBrush(region.Owner >= 0 ? nations[region.Owner].Color : Color.FromRgb(178,184,176)),
-                Stroke = selectedRegion == region.Id ? Brushes.White : new SolidColorBrush(Color.FromRgb(43,61,69)),
-                StrokeThickness = selectedRegion == region.Id ? 2.2 : .55,
-                Tag = region.Id,
-                ToolTip = region.Owner >= 0
-                    ? $"{region.Name} · {nations[region.Owner].Name} · развитие {region.Development}"
-                    : $"{GetIndependentStateName(region)} · независимый регион · развитие {region.Development}"
-            };
-            shape.MouseLeftButtonDown += (_, args) =>
-            {
-                int previousRegion = selectedRegion;
-                selectedRegion = (int)shape.Tag;
-                if (previousRegion >= 0 && regionShapes.TryGetValue(previousRegion, out System.Windows.Shapes.Path? previousShape))
-                {
-                    previousShape.Stroke = new SolidColorBrush(Color.FromRgb(43,61,69));
-                    previousShape.StrokeThickness = .55;
-                }
-                shape.Stroke = Brushes.White;
-                shape.StrokeThickness = 2.2;
-                selected = regions[selectedRegion].Owner >= 0 ? regions[selectedRegion].Owner : -1;
-                UpdateUi(); args.Handled = true;
-            };
-            regionShapes[region.Id] = shape;
-            MapCanvas.Children.Add(shape);
-            DrawRegionInfrastructure(region, Screen(new Point(region.X, region.Y)));
+            var clipped = new CombinedGeometry(GeometryCombineMode.Intersect, geometry, land);
+            clipped.Freeze();
+            regionHitGeometries.Add(clipped);
+            ownerGeometries[region.Owner].Children.Add(clipped);
+            Point center = Screen(new Point(region.X, region.Y));
+            DrawRegionInfrastructure(region, center);
             if (region.IsCapital && region.Owner >= 0)
             {
-                Point p = Screen(new Point(region.X, region.Y));
                 var capital = new Ellipse { Width = 10, Height = 10, Fill = Brushes.White,
                     Stroke = Brushes.Black, StrokeThickness = 1.5, IsHitTestVisible = false,
                     ToolTip = "Столица " + nations[region.Owner].Name };
-                Canvas.SetLeft(capital, p.X - 5); Canvas.SetTop(capital, p.Y - 5);
+                Canvas.SetLeft(capital, center.X - 5); Canvas.SetTop(capital, center.Y - 5);
                 MapCanvas.Children.Add(capital);
-                AddLabel(nations[region.Owner].Tag, p.X, p.Y - 16, 10, true,
+                AddLabel(nations[region.Owner].Tag, center.X, center.Y - 16, 10, true,
                     GetReadableTextColor(nations[region.Owner].Color));
             }
         }
+        foreach (var group in ownerGeometries)
+        {
+            if (group.Value.Children.Count == 0) continue;
+            group.Value.Freeze();
+            Color fill = group.Key >= 0 ? nations[group.Key].Color : Color.FromRgb(178,184,176);
+            MapCanvas.Children.Add(new System.Windows.Shapes.Path { Data = group.Value,
+                Fill = new SolidColorBrush(fill), Stroke = new SolidColorBrush(Color.FromRgb(43,61,69)),
+                StrokeThickness = .55, IsHitTestVisible = false });
+        }
+        if (selectedRegion >= 0 && selectedRegion < regionHitGeometries.Count)
+            MapCanvas.Children.Add(new System.Windows.Shapes.Path { Data = regionHitGeometries[selectedRegion],
+                Fill = Brushes.Transparent, Stroke = Brushes.White, StrokeThickness = 2.2, IsHitTestVisible = false });
         AddLabel("ЕВРОПА · " + regions.Count + " РЕГИОНОВ", width / 2, 8, 11, true, Colors.White);
+    }
+
+    private void MapCanvas_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs args)
+    {
+        Point point = args.GetPosition(MapCanvas);
+        int hit = -1;
+        for (int i = 0; i < regionHitGeometries.Count; i++)
+            if (regionHitGeometries[i].FillContains(point)) { hit = i; break; }
+        if (hit < 0 || hit >= regions.Count) return;
+        selectedRegion = hit;
+        selected = regions[hit].Owner >= 0 ? regions[hit].Owner : -1;
+        mapNeedsRebuild = true;
+        DrawMap(); UpdateUi(); args.Handled = true;
     }
 
     private string GetIndependentStateName(RegionState region) =>
@@ -1318,6 +1336,7 @@ public partial class MainWindow : Window
                 regions.AddRange(backup.Regions.Where(r => r.Id >= 0 && r.Owner >= -1 && r.Owner < nations.Count)
                     .OrderBy(r => r.Id).Take(1200));
                 BuildRegionCells();
+                BuildRegionNeighborCache();
                 mapNeedsRebuild = true;
             }
             foreach (NationBackup saved in backup.Nations)
@@ -1509,6 +1528,7 @@ public partial class MainWindow : Window
                 double.IsFinite(r.X) && double.IsFinite(r.Y) && r.X is >= 0 and <= 1 && r.Y is >= 0 and <= 1)
                 .OrderBy(r => r.Id).Take(1200));
             BuildRegionCells();
+            BuildRegionNeighborCache();
         }
         player = backup.Player; selected = backup.Selected >= 0 && backup.Selected < nations.Count ? backup.Selected : player;
         selectedRegion = -1; month = Math.Clamp(backup.Month, 1, 12); year = Math.Clamp(backup.Year, 1, int.MaxValue);

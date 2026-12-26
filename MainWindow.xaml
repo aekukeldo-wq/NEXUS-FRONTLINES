@@ -116,6 +116,7 @@
             <Border Grid.Column="0" Background="{DynamicResource Theme.MapBackground}" CornerRadius="9"
                     Margin="0,0,10,0" ClipToBounds="True">
                 <Canvas x:Name="MapCanvas" Background="{DynamicResource Theme.MapBackground}" ClipToBounds="True"
+                        MouseLeftButtonDown="MapCanvas_MouseLeftButtonDown"
                         MouseWheel="MapCanvas_MouseWheel"
                         MouseRightButtonDown="MapCanvas_MouseRightButtonDown"
                         MouseRightButtonUp="MapCanvas_MouseRightButtonUp"
