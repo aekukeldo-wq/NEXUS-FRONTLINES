@@ -1417,11 +1417,50 @@ public partial class MainWindow : Window
                     pixels[index * 4 + 3] = 0;
                     int x = index % width;
                     int y = index / width;
-                    if (x > 0) Enqueue(index - 1);
-                    if (x + 1 < width) Enqueue(index + 1);
-                    if (y > 0) Enqueue(index - width);
-                    if (y + 1 < height) Enqueue(index + width);
+                    // Eight-way connectivity also catches diagonal canvas
+                    // pixels left behind along antialiased artwork edges.
+                    for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (dx == 0 && dy == 0) continue;
+                        int nx = x + dx, ny = y + dy;
+                        if ((uint)nx < (uint)width && (uint)ny < (uint)height)
+                            Enqueue(ny * width + nx);
+                    }
                 }
+
+                // Remove the thin near-white fringe immediately outside the
+                // dark silhouette. Do not touch white chimney stripes or smoke:
+                // those are separated from transparency by the dark outline.
+                var removeFringe = new List<int>();
+                for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    int index = y * width + x;
+                    int offset = index * 4;
+                    if (pixels[offset + 3] == 0) continue;
+                    int b = pixels[offset], g = pixels[offset + 1], r = pixels[offset + 2];
+                    bool nearWhite = Math.Min(r, Math.Min(g, b)) >= 205
+                        && Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) <= 32;
+                    if (!nearWhite) continue;
+
+                    bool touchesTransparent = false;
+                    for (int dy = -1; dy <= 1 && !touchesTransparent; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (dx == 0 && dy == 0) continue;
+                        int nx = x + dx, ny = y + dy;
+                        if ((uint)nx >= (uint)width || (uint)ny >= (uint)height
+                            || pixels[(ny * width + nx) * 4 + 3] == 0)
+                        {
+                            touchesTransparent = true;
+                            break;
+                        }
+                    }
+                    if (touchesTransparent) removeFringe.Add(index);
+                }
+                foreach (int index in removeFringe)
+                    pixels[index * 4 + 3] = 0;
 
                 int minX = width, minY = height, maxX = -1, maxY = -1;
                 for (int y = 0; y < height; y++)
@@ -1462,14 +1501,14 @@ public partial class MainWindow : Window
         var sprite = new Image
         {
             Source = spriteSource,
-            Width = 30.0 * scale,
-            Height = 36.0 * scale,
+            Width = 24.0 * scale,
+            Height = 29.0 * scale,
             Stretch = System.Windows.Media.Stretch.Uniform,
             SnapsToDevicePixels = true,
             IsHitTestVisible = false
         };
         Canvas.SetLeft(sprite, x);
-        Canvas.SetTop(sprite, y - 22.0 * scale);
+        Canvas.SetTop(sprite, y - 18.0 * scale);
         container.Children.Add(sprite);
     }
 
