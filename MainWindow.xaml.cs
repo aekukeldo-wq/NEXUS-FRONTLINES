@@ -1355,8 +1355,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            // Resolve the compiled WPF Resource from the application assembly.
-            // Use a stream and OnLoad so the file is detached before the stream closes.
+            // Load the one approved transparent factory artwork unchanged.
             var resource = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/factory-approved.png", UriKind.Absolute));
             if (resource?.Stream is null)
                 return null;
@@ -1369,118 +1368,8 @@ public partial class MainWindow : Window
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
                 bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
                 bitmap.EndInit();
-
-                // Strip only the pale canvas connected to the image edges.
-                // Interior white chimney bands and grey smoke remain untouched.
-                BitmapSource bgra = new FormatConvertedBitmap(
-                    bitmap, System.Windows.Media.PixelFormats.Bgra32, null, 0);
-                int width = bgra.PixelWidth;
-                int height = bgra.PixelHeight;
-                int stride = width * 4;
-                byte[] pixels = new byte[height * stride];
-                bgra.CopyPixels(pixels, stride, 0);
-
-                bool IsCanvasPixel(int index)
-                {
-                    int offset = index * 4;
-                    int b = pixels[offset];
-                    int g = pixels[offset + 1];
-                    int r = pixels[offset + 2];
-                    int dr = r - 238, dg = g - 248, db = b - 255;
-                    return dr * dr + dg * dg + db * db <= 42 * 42;
-                }
-
-                var visited = new bool[width * height];
-                var queue = new int[width * height];
-                int head = 0, tail = 0;
-                void Enqueue(int index)
-                {
-                    if (visited[index] || !IsCanvasPixel(index)) return;
-                    visited[index] = true;
-                    queue[tail++] = index;
-                }
-
-                for (int x = 0; x < width; x++)
-                {
-                    Enqueue(x);
-                    Enqueue((height - 1) * width + x);
-                }
-                for (int y = 0; y < height; y++)
-                {
-                    Enqueue(y * width);
-                    Enqueue(y * width + width - 1);
-                }
-
-                while (head < tail)
-                {
-                    int index = queue[head++];
-                    pixels[index * 4 + 3] = 0;
-                    int x = index % width;
-                    int y = index / width;
-                    // Eight-way connectivity also catches diagonal canvas
-                    // pixels left behind along antialiased artwork edges.
-                    for (int dy = -1; dy <= 1; dy++)
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (dx == 0 && dy == 0) continue;
-                        int nx = x + dx, ny = y + dy;
-                        if ((uint)nx < (uint)width && (uint)ny < (uint)height)
-                            Enqueue(ny * width + nx);
-                    }
-                }
-
-                // Remove the thin near-white fringe immediately outside the
-                // dark silhouette. Do not touch white chimney stripes or smoke:
-                // those are separated from transparency by the dark outline.
-                var removeFringe = new List<int>();
-                for (int y = 0; y < height; y++)
-                for (int x = 0; x < width; x++)
-                {
-                    int index = y * width + x;
-                    int offset = index * 4;
-                    if (pixels[offset + 3] == 0) continue;
-                    int b = pixels[offset], g = pixels[offset + 1], r = pixels[offset + 2];
-                    bool nearWhite = Math.Min(r, Math.Min(g, b)) >= 205
-                        && Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) <= 32;
-                    if (!nearWhite) continue;
-
-                    bool touchesTransparent = false;
-                    for (int dy = -1; dy <= 1 && !touchesTransparent; dy++)
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (dx == 0 && dy == 0) continue;
-                        int nx = x + dx, ny = y + dy;
-                        if ((uint)nx >= (uint)width || (uint)ny >= (uint)height
-                            || pixels[(ny * width + nx) * 4 + 3] == 0)
-                        {
-                            touchesTransparent = true;
-                            break;
-                        }
-                    }
-                    if (touchesTransparent) removeFringe.Add(index);
-                }
-                foreach (int index in removeFringe)
-                    pixels[index * 4 + 3] = 0;
-
-                int minX = width, minY = height, maxX = -1, maxY = -1;
-                for (int y = 0; y < height; y++)
-                for (int x = 0; x < width; x++)
-                {
-                    if (pixels[y * stride + x * 4 + 3] == 0) continue;
-                    minX = Math.Min(minX, x);
-                    minY = Math.Min(minY, y);
-                    maxX = Math.Max(maxX, x);
-                    maxY = Math.Max(maxY, y);
-                }
-                if (maxX < minX || maxY < minY) return null;
-
-                BitmapSource transparent = BitmapSource.Create(
-                    width, height, bgra.DpiX, bgra.DpiY,
-                    System.Windows.Media.PixelFormats.Bgra32, null, pixels, stride);
-                var cropped = new CroppedBitmap(
-                    transparent, new Int32Rect(minX, minY, maxX - minX + 1, maxY - minY + 1));
-                cropped.Freeze();
-                return cropped;
+                bitmap.Freeze();
+                return bitmap;
             }
         }
         catch (Exception ex)
@@ -1492,8 +1381,7 @@ public partial class MainWindow : Window
 
     private void AddFactoryTo(Canvas container, double x, double y, double scale)
     {
-        // There is exactly one approved factory artwork. Never substitute
-        // generated geometry or another icon if that resource is unavailable.
+        // Every factory uses only the approved transparent image. No fallback art.
         var spriteSource = FactorySprite.Value;
         if (spriteSource is null || spriteSource.PixelWidth <= 0 || spriteSource.PixelHeight <= 0)
             return;
@@ -1501,14 +1389,14 @@ public partial class MainWindow : Window
         var sprite = new Image
         {
             Source = spriteSource,
-            Width = 24.0 * scale,
-            Height = 29.0 * scale,
+            Width = 22.0 * scale,
+            Height = 27.0 * scale,
             Stretch = System.Windows.Media.Stretch.Uniform,
             SnapsToDevicePixels = true,
             IsHitTestVisible = false
         };
         Canvas.SetLeft(sprite, x);
-        Canvas.SetTop(sprite, y - 18.0 * scale);
+        Canvas.SetTop(sprite, y - 16.0 * scale);
         container.Children.Add(sprite);
     }
 
