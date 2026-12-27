@@ -1349,9 +1349,9 @@ public partial class MainWindow : Window
         });
     }
 
-    private static readonly Lazy<BitmapImage?> FactorySprite = new(LoadFactorySprite, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<BitmapSource?> FactorySprite = new(LoadFactorySprite, LazyThreadSafetyMode.ExecutionAndPublication);
 
-    private static BitmapImage? LoadFactorySprite()
+    private static BitmapSource? LoadFactorySprite()
     {
         try
         {
@@ -1369,8 +1369,79 @@ public partial class MainWindow : Window
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
                 bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
                 bitmap.EndInit();
-                bitmap.Freeze();
-                return bitmap;
+
+                // Strip only the pale canvas connected to the image edges.
+                // Interior white chimney bands and grey smoke remain untouched.
+                BitmapSource bgra = new FormatConvertedBitmap(
+                    bitmap, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                int width = bgra.PixelWidth;
+                int height = bgra.PixelHeight;
+                int stride = width * 4;
+                byte[] pixels = new byte[height * stride];
+                bgra.CopyPixels(pixels, stride, 0);
+
+                bool IsCanvasPixel(int index)
+                {
+                    int offset = index * 4;
+                    int b = pixels[offset];
+                    int g = pixels[offset + 1];
+                    int r = pixels[offset + 2];
+                    int dr = r - 238, dg = g - 248, db = b - 255;
+                    return dr * dr + dg * dg + db * db <= 42 * 42;
+                }
+
+                var visited = new bool[width * height];
+                var queue = new int[width * height];
+                int head = 0, tail = 0;
+                void Enqueue(int index)
+                {
+                    if (visited[index] || !IsCanvasPixel(index)) return;
+                    visited[index] = true;
+                    queue[tail++] = index;
+                }
+
+                for (int x = 0; x < width; x++)
+                {
+                    Enqueue(x);
+                    Enqueue((height - 1) * width + x);
+                }
+                for (int y = 0; y < height; y++)
+                {
+                    Enqueue(y * width);
+                    Enqueue(y * width + width - 1);
+                }
+
+                while (head < tail)
+                {
+                    int index = queue[head++];
+                    pixels[index * 4 + 3] = 0;
+                    int x = index % width;
+                    int y = index / width;
+                    if (x > 0) Enqueue(index - 1);
+                    if (x + 1 < width) Enqueue(index + 1);
+                    if (y > 0) Enqueue(index - width);
+                    if (y + 1 < height) Enqueue(index + width);
+                }
+
+                int minX = width, minY = height, maxX = -1, maxY = -1;
+                for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    if (pixels[y * stride + x * 4 + 3] == 0) continue;
+                    minX = Math.Min(minX, x);
+                    minY = Math.Min(minY, y);
+                    maxX = Math.Max(maxX, x);
+                    maxY = Math.Max(maxY, y);
+                }
+                if (maxX < minX || maxY < minY) return null;
+
+                BitmapSource transparent = BitmapSource.Create(
+                    width, height, bgra.DpiX, bgra.DpiY,
+                    System.Windows.Media.PixelFormats.Bgra32, null, pixels, stride);
+                var cropped = new CroppedBitmap(
+                    transparent, new Int32Rect(minX, minY, maxX - minX + 1, maxY - minY + 1));
+                cropped.Freeze();
+                return cropped;
             }
         }
         catch (Exception ex)
@@ -1391,14 +1462,14 @@ public partial class MainWindow : Window
         var sprite = new Image
         {
             Source = spriteSource,
-            Width = 70.0 * scale,
-            Height = 66.0 * scale,
-            Stretch = System.Windows.Media.Stretch.Fill,
+            Width = 30.0 * scale,
+            Height = 36.0 * scale,
+            Stretch = System.Windows.Media.Stretch.Uniform,
             SnapsToDevicePixels = true,
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(sprite, x - 8.0 * scale);
-        Canvas.SetTop(sprite, y - 33.0 * scale);
+        Canvas.SetLeft(sprite, x);
+        Canvas.SetTop(sprite, y - 22.0 * scale);
         container.Children.Add(sprite);
     }
 
