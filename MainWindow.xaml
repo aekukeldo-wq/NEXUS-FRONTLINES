@@ -246,6 +246,8 @@
                                 MouseRightButtonDown="MapCanvas_MouseRightButtonDown"
                                 MouseRightButtonUp="MapCanvas_MouseRightButtonUp"
                                 MouseMove="MapCanvas_MouseMove"/>
+                        <!-- Text is rendered on a separate, unscaled overlay to keep glyphs crisp. -->
+                        <Canvas x:Name="MapLabelCanvas" IsHitTestVisible="False" ClipToBounds="True"/>
                         <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="13"
                                 Background="{DynamicResource Theme.OverlayBackground}" BorderBrush="{DynamicResource Theme.OverlayBorder}" BorderThickness="1"
                                 CornerRadius="6" Padding="9,6" IsHitTestVisible="False">
