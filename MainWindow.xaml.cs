@@ -1382,14 +1382,11 @@ public partial class MainWindow : Window
 
     private void AddFactoryTo(Canvas container, double x, double y, double scale)
     {
-        // Preserve the approved sprite's full silhouette and give it enough
-        // horizontal room: the previous 54x66 viewport squeezed the facade.
+        // There is exactly one approved factory artwork. Never substitute
+        // generated geometry or another icon if that resource is unavailable.
         var spriteSource = FactorySprite.Value;
         if (spriteSource is null || spriteSource.PixelWidth <= 0 || spriteSource.PixelHeight <= 0)
-        {
-            AddFallbackFactoryTo(container, x, y, scale);
             return;
-        }
 
         var sprite = new Image
         {
@@ -1403,66 +1400,6 @@ public partial class MainWindow : Window
         Canvas.SetLeft(sprite, x - 8.0 * scale);
         Canvas.SetTop(sprite, y - 33.0 * scale);
         container.Children.Add(sprite);
-    }
-
-    // The map must still show a factory if the optional artwork resource cannot
-    // be resolved (for example, in a single-file publish or a damaged install).
-    // Keep this fallback self-contained and use the same footprint as the sprite.
-    private void AddFallbackFactoryTo(Canvas container, double x, double y, double scale)
-    {
-        double s = scale;
-        var body = new Polygon
-        {
-            Points = new PointCollection
-            {
-                new Point(x, y + 8 * s),
-                new Point(x + 13 * s, y + 3 * s),
-                new Point(x + 13 * s, y + 8 * s),
-                new Point(x + 27 * s, y + 3 * s),
-                new Point(x + 27 * s, y + 8 * s),
-                new Point(x + 42 * s, y + 3 * s),
-                new Point(x + 42 * s, y + 24 * s),
-                new Point(x, y + 24 * s)
-            },
-            Fill = factoryFillBrush,
-            Stroke = roofFillBrush,
-            StrokeThickness = 1.1 * s,
-            StrokeLineJoin = PenLineJoin.Round,
-            IsHitTestVisible = false
-        };
-        container.Children.Add(body);
-
-        foreach (double chimneyX in new[] { 6.0, 19.0, 33.0 })
-        {
-            var chimney = new Rectangle
-            {
-                Width = 4.5 * s,
-                Height = 10.0 * s,
-                Fill = factoryFillBrush,
-                Stroke = roofFillBrush,
-                StrokeThickness = 0.8 * s,
-                IsHitTestVisible = false
-            };
-            Canvas.SetLeft(chimney, x + chimneyX * s);
-            Canvas.SetTop(chimney, y - 7.0 * s);
-            container.Children.Add(chimney);
-        }
-
-        foreach (double windowX in new[] { 5.0, 13.0, 23.0, 31.0 })
-        {
-            var window = new Rectangle
-            {
-                Width = 4.0 * s,
-                Height = 5.0 * s,
-                Fill = schoolWindowBrush,
-                Stroke = roofFillBrush,
-                StrokeThickness = 0.6 * s,
-                IsHitTestVisible = false
-            };
-            Canvas.SetLeft(window, x + windowX * s);
-            Canvas.SetTop(window, y + 13.0 * s);
-            container.Children.Add(window);
-        }
     }
 
     private void AddBuildingTo(Canvas container, double x, double y, double width, double height, Brush fill)
