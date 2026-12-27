@@ -1386,7 +1386,8 @@ public partial class MainWindow : Window
                 bitmap.BeginInit();
                 bitmap.StreamSource = resource.Stream;
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;\n                bitmap.EndInit();
+                bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+                bitmap.EndInit();
                 bitmap.Freeze();
                 return bitmap;
             }
@@ -1518,7 +1519,10 @@ public partial class MainWindow : Window
         string owner = region.Owner >= 0
             ? nations[region.Owner].Name
             : GetIndependentStateName(region) + " · независимое государство";
-        return $"{region.Name}\n{owner}\nНаселение: {region.Population:N0} · казна: {Cash(region.Wealth)}\nРазвитие: {region.Development} · школы: {region.Schools} · дороги: {region.Roads} · академии: {region.Academies} · заводы: {region.Factories}";
+        return $"{region.Name}
+{owner}
+Население: {region.Population:N0} · казна: {Cash(region.Wealth)}
+Развитие: {region.Development} · школы: {region.Schools} · дороги: {region.Roads} · академии: {region.Academies} · заводы: {region.Factories}";
     }
 
     private bool HasAdjacentPlayerRegion(RegionState target)
@@ -1593,9 +1597,12 @@ public partial class MainWindow : Window
         LifeText.Text = country.Life + "%";
         EducationText.Text = country.Education + "%";
         BuildingsText.Text =
-            $"Школы: {country.Schools} · Дороги: {country.Roads}\n" +
-            $"Академии: {country.Academies} · Заводы: {country.Factories}\n" +
-            $"ИИ: {country.Ai} ур. · Техника: {country.Tanks}\n" +
+            $"Школы: {country.Schools} · Дороги: {country.Roads}
+" +
+            $"Академии: {country.Academies} · Заводы: {country.Factories}
+" +
+            $"ИИ: {country.Ai} ур. · Техника: {country.Tanks}
+" +
             (country.OverlordIndex == player
                 ? $"Подчинённая территория: {nations[player].Name} · объединено 100%"
                 : country.OccupationPercent > 0 && country.OccupierIndex >= 0
@@ -2001,7 +2008,9 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
         if (string.IsNullOrWhiteSpace(key)) return "";
         int level = GetBuildLevel(country, region, key);
         long cost = GameRules.GetUpgradeCost(key, level);
-        return $"{UpgradeName(key)} · уровень {level} → {level + 1}\nЦена: {Cash(cost)} долларов\nЭффект: {UpgradeEffect(country, key)}";
+        return $"{UpgradeName(key)} · уровень {level} → {level + 1}
+Цена: {Cash(cost)} долларов
+Эффект: {UpgradeEffect(country, key)}";
     }
 
     private void RefreshUpgradePanel(Nation country, RegionState? region)
@@ -2015,7 +2024,8 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
             button.Content = $"{UpgradeName(key)} · {Cash(cost)}";
             button.ToolTip = UpgradeDescription(key, country, region);
         }
-        BuildDetailsText.Text = string.Join("\n", keys.Select(key =>
+        BuildDetailsText.Text = string.Join("
+", keys.Select(key =>
         {
             int level = GetBuildLevel(country, region, key);
             return $"{UpgradeName(key)} ур. {level} → {level + 1}: {Cash(GameRules.GetUpgradeCost(key, level))} · {UpgradeEffect(country, key)}";
@@ -2372,7 +2382,8 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Не удалось создать бэкап:\n" + ex.Message, "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, "Не удалось создать бэкап:
+" + ex.Message, "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -2467,14 +2478,16 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
             }
             catch (Exception ex)
             {
-                MessageBox.Show(dialog, "Не удалось создать бэкап:\n" + ex.Message, "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(dialog, "Не удалось создать бэкап:
+" + ex.Message, "Ошибка сохранения", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         };
         load.Click += (_, _) =>
         {
             if (list.SelectedItem is not BackupListItem item) return;
             try { RestoreBackupFromFile(item.Path); dialog.DialogResult = true; dialog.Close(); }
-            catch (Exception ex) { MessageBox.Show(dialog, "Не удалось загрузить бэкап:\n" + ex.Message, "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Error); }
+            catch (Exception ex) { MessageBox.Show(dialog, "Не удалось загрузить бэкап:
+" + ex.Message, "Ошибка загрузки", MessageBoxButton.OK, MessageBoxImage.Error); }
         };
         delete.Click += (_, _) =>
         {
@@ -2489,7 +2502,8 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
             }
             catch (Exception ex)
             {
-                MessageBox.Show(dialog, "Не удалось удалить бэкап:\n" + ex.Message, "Ошибка удаления", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(dialog, "Не удалось удалить бэкап:
+" + ex.Message, "Ошибка удаления", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         };
         fresh.Click += (_, _) =>
