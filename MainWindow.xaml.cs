@@ -206,7 +206,6 @@ public partial class MainWindow : Window
     private Canvas? regionsClipHost;
     private Canvas? infraLayer;
     private Canvas? capitalsLayer;
-    private readonly List<TextBlock> mapLabels = new();
     private System.Windows.Shapes.Path? selectedRegionPath;
     private readonly MatrixTransform mapTransform = new();
 
@@ -820,15 +819,6 @@ public partial class MainWindow : Window
     private void ApplyMapTransform()
     {
         mapTransform.Matrix = new Matrix(mapZoom, 0, 0, mapZoom, mapPan.X, mapPan.Y);
-
-        // Labels live outside the transformed map visual. Transform only their
-        // anchor positions; WPF renders the glyphs at their native font size.
-        foreach (TextBlock label in mapLabels)
-        {
-            if (label.Tag is not Point anchor) continue;
-            Canvas.SetLeft(label, mapZoom * (anchor.X - label.DesiredSize.Width / 2) + mapPan.X);
-            Canvas.SetTop(label, mapZoom * anchor.Y + mapPan.Y);
-        }
     }
 
     private void MarkRegionOwnerDirty(int regionIndex)
@@ -1039,8 +1029,6 @@ public partial class MainWindow : Window
     {
         if (capitalsLayer is null) return;
         capitalsLayer.Children.Clear();
-        MapLabelCanvas.Children.Clear();
-        mapLabels.Clear();
         double mw = Math.Max(1, lastMapWidth - 24), mh = Math.Max(1, lastMapHeight - 24);
         foreach (RegionState region in regions)
         {
@@ -1513,18 +1501,12 @@ public partial class MainWindow : Window
             Foreground = textBrush ?? defaultLabelBrush,
             FontSize = size,
             FontWeight = bold ? FontWeights.Bold : FontWeights.Normal,
-            IsHitTestVisible = false,
-            SnapsToDevicePixels = true,
-            UseLayoutRounding = true,
-            Tag = new Point(centerX, y)
+            IsHitTestVisible = false
         };
-        TextOptions.SetTextFormattingMode(label, TextFormattingMode.Display);
-        TextOptions.SetTextRenderingMode(label, TextRenderingMode.Grayscale);
         label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        mapLabels.Add(label);
-        MapLabelCanvas.Children.Add(label);
-        Canvas.SetLeft(label, mapZoom * (centerX - label.DesiredSize.Width / 2) + mapPan.X);
-        Canvas.SetTop(label, mapZoom * y + mapPan.Y);
+        Canvas.SetLeft(label, centerX - label.DesiredSize.Width / 2);
+        Canvas.SetTop(label, y);
+        target.Children.Add(label);
     }
 
     private static string Num(long value) =>
