@@ -27,27 +27,34 @@
         <SolidColorBrush x:Key="Theme.DangerButton" Color="#7D3547"/>
         <SolidColorBrush x:Key="Theme.Glow" Color="#5CE0C0"/>
 
-        <SolidColorBrush x:Key="Theme.HeaderSurface" Color="#172D40"/>\n        <LinearGradientBrush x:Key="Theme.HeaderGradient" StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="{DynamicResource Theme.HeaderSurface}" Offset="0"/>
-            <GradientStop Color="{DynamicResource Theme.HeaderSurface}" Offset="0.55"/>
-            <GradientStop Color="{DynamicResource Theme.HeaderSurface}" Offset="1"/>
-        </LinearGradientBrush>
-        <SolidColorBrush x:Key="Theme.CardBorder" Color="#29465A"/>\n        <SolidColorBrush x:Key="Theme.PanelBorder" Color="#2B4A5E"/>\n        <SolidColorBrush x:Key="Theme.ListHover" Color="#203A4D"/>\n        <SolidColorBrush x:Key="Theme.LogoBackground" Color="#1E594F"/>\n        <SolidColorBrush x:Key="Theme.LogoText" Color="#75F0D0"/>\n        <SolidColorBrush x:Key="Theme.HeaderText" Color="#F0F7FB"/>\n        <SolidColorBrush x:Key="Theme.SubtleBorder" Color="#426174"/>\n        <SolidColorBrush x:Key="Theme.StatusBackground" Color="#102A32"/>\n        <SolidColorBrush x:Key="Theme.StatusBorder" Color="#28665A"/>\n        <SolidColorBrush x:Key="Theme.StatusText" Color="#8BE9D2"/>\n        <SolidColorBrush x:Key="Theme.MapPanel" Color="#0C1B28"/>\n        <SolidColorBrush x:Key="Theme.MapHeader" Color="#13283A"/>\n        <SolidColorBrush x:Key="Theme.OverlayBackground" Color="#D90B1A27"/>\n        <SolidColorBrush x:Key="Theme.OverlayBorder" Color="#52758A"/>\n        <SolidColorBrush x:Key="Theme.StaticText" Color="#B7CCD7"/>\n        <SolidColorBrush x:Key="Theme.MapFooter" Color="#102131"/>\n        <SolidColorBrush x:Key="Theme.MetricBackground" Color="#142B3B"/>\n        <SolidColorBrush x:Key="Theme.InnerPanel" Color="#102333"/>\n        <LinearGradientBrush x:Key="Theme.CardGradient" StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="{DynamicResource Theme.CardBackground}" Offset="0"/>
-            <GradientStop Color="{DynamicResource Theme.CardBackground}" Offset="1"/>
-        </LinearGradientBrush>
+        <SolidColorBrush x:Key="Theme.HeaderSurface" Color="#172D40"/>
+        <SolidColorBrush x:Key="Theme.CardBorder" Color="#29465A"/>
+        <SolidColorBrush x:Key="Theme.PanelBorder" Color="#2B4A5E"/>
+        <SolidColorBrush x:Key="Theme.ListHover" Color="#203A4D"/>
+        <SolidColorBrush x:Key="Theme.LogoBackground" Color="#1E594F"/>
+        <SolidColorBrush x:Key="Theme.LogoText" Color="#75F0D0"/>
+        <SolidColorBrush x:Key="Theme.HeaderText" Color="#F0F7FB"/>
+        <SolidColorBrush x:Key="Theme.SubtleBorder" Color="#426174"/>
+        <SolidColorBrush x:Key="Theme.StatusBackground" Color="#102A32"/>
+        <SolidColorBrush x:Key="Theme.StatusBorder" Color="#28665A"/>
+        <SolidColorBrush x:Key="Theme.StatusText" Color="#8BE9D2"/>
+        <SolidColorBrush x:Key="Theme.MapPanel" Color="#0C1B28"/>
+        <SolidColorBrush x:Key="Theme.MapHeader" Color="#13283A"/>
+        <SolidColorBrush x:Key="Theme.OverlayBackground" Color="#D90B1A27"/>
+        <SolidColorBrush x:Key="Theme.OverlayBorder" Color="#52758A"/>
+        <SolidColorBrush x:Key="Theme.StaticText" Color="#B7CCD7"/>
+        <SolidColorBrush x:Key="Theme.MapFooter" Color="#102131"/>
+        <SolidColorBrush x:Key="Theme.MetricBackground" Color="#142B3B"/>
+        <SolidColorBrush x:Key="Theme.InnerPanel" Color="#102333"/>
 
         <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource Theme.CardGradient}"/>
+            <Setter Property="Background" Value="{DynamicResource Theme.CardBackground}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Theme.CardBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="12"/>
             <Setter Property="Margin" Value="0,0,0,10"/>
-            <Setter Property="Effect">
-                <Setter.Value><DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="4" Opacity="0.24"/></Setter.Value>
-            </Setter>
-        </Style>
+</Style>
         <Style x:Key="SectionTitle" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Theme.Accent}"/>
             <Setter Property="FontSize" Value="10"/>
@@ -81,9 +88,7 @@
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 CornerRadius="7" Padding="{TemplateBinding Padding}">
-                            <Border.Effect>
-                                <DropShadowEffect Color="#000000" BlurRadius="8" ShadowDepth="2" Opacity="0.16"/>
-                            </Border.Effect>
+                            
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                               RecognizesAccessKey="True"/>
                         </Border>

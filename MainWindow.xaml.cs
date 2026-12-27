@@ -1386,8 +1386,7 @@ public partial class MainWindow : Window
                 bitmap.BeginInit();
                 bitmap.StreamSource = resource.Stream;
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;\n                DecodePixelWidth = 200;
-                bitmap.EndInit();
+                bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;\n                bitmap.EndInit();
                 bitmap.Freeze();
                 return bitmap;
             }
@@ -1415,6 +1414,7 @@ public partial class MainWindow : Window
             SnapsToDevicePixels = true,
             IsHitTestVisible = false
         };
+        RenderOptions.SetBitmapScalingMode(sprite, BitmapScalingMode.HighQuality);
         Canvas.SetLeft(sprite, x);
         Canvas.SetTop(sprite, y - 16.0 * scale);
         container.Children.Add(sprite);
