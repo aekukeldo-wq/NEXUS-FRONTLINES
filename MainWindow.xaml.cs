@@ -1199,7 +1199,7 @@ public partial class MainWindow : Window
         // from placing every icon at the exact same center, so coexisting
         // buildings painted over one another. Arrange them as a compact row.
         const double iconScale = 0.72;
-        const double halfSchoolWidth = 16.0;
+        const double halfSchoolWidth = 21.0;
         const double halfFactoryWidth = 14.0;
         const double gap = 2.0;
 
@@ -1255,118 +1255,55 @@ public partial class MainWindow : Window
         return container;
     }
 
+    private static readonly Lazy<BitmapSource?> SchoolSprite = new(LoadSchoolSprite, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    private static BitmapSource? LoadSchoolSprite()
+    {
+        try
+        {
+            // The approved school artwork is the only school visual used by the game.
+            var resource = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/school-approved.png", UriKind.Absolute));
+            if (resource?.Stream is null) return null;
+
+            using (resource.Stream)
+            {
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.StreamSource = resource.Stream;
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+                bitmap.EndInit();
+                bitmap.Freeze();
+                return bitmap;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"School sprite load failed: {ex}");
+            return null;
+        }
+    }
+
     private void AddSchoolTo(Canvas container, double x, double y, double scale)
     {
-        double s = scale;
-        Brush outline = roofFillBrush;
-        Brush wall = schoolFillBrush;
-        Brush glass = Freeze(new SolidColorBrush(Color.FromRgb(133, 190, 225)));
+        // Use only the approved image; deliberately no vector or fallback school.
+        var spriteSource = SchoolSprite.Value;
+        if (spriteSource is null || spriteSource.PixelWidth <= 0 || spriteSource.PixelHeight <= 0)
+            return;
 
-        // Two-storey wings and a raised central entrance block make this read
-        // as a school rather than the tiny house silhouette used previously.
-        var leftWing = new Rectangle
+        var sprite = new Image
         {
-            Width = 9 * s, Height = 9 * s, Fill = wall,
-            Stroke = outline, StrokeThickness = 1.0 * s,
+            Source = spriteSource,
+            Width = 42.0 * scale,
+            Height = 20.0 * scale,
+            Stretch = System.Windows.Media.Stretch.Uniform,
+            SnapsToDevicePixels = true,
             IsHitTestVisible = false
         };
-        Canvas.SetLeft(leftWing, x);
-        Canvas.SetTop(leftWing, y + 5 * s);
-        container.Children.Add(leftWing);
-
-        var rightWing = new Rectangle
-        {
-            Width = 9 * s, Height = 9 * s, Fill = wall,
-            Stroke = outline, StrokeThickness = 1.0 * s,
-            IsHitTestVisible = false
-        };
-        Canvas.SetLeft(rightWing, x + 15 * s);
-        Canvas.SetTop(rightWing, y + 5 * s);
-        container.Children.Add(rightWing);
-
-        var centerBlock = new Polygon
-        {
-            Points = new PointCollection
-            {
-                new Point(x + 9 * s, y + 5 * s),
-                new Point(x + 9 * s, y + 2 * s),
-                new Point(x + 15 * s, y - 1 * s),
-                new Point(x + 21 * s, y + 2 * s),
-                new Point(x + 21 * s, y + 5 * s)
-            },
-            Fill = wall, Stroke = outline, StrokeThickness = 1.0 * s,
-            IsHitTestVisible = false
-        };
-        container.Children.Add(centerBlock);
-
-        var roof = new Polygon
-        {
-            Points = new PointCollection
-            {
-                new Point(x - 1 * s, y + 5 * s),
-                new Point(x + 15 * s, y - 1.5 * s),
-                new Point(x + 31 * s, y + 5 * s),
-                new Point(x + 29 * s, y + 6 * s),
-                new Point(x + 15 * s, y + 1 * s),
-                new Point(x + 1 * s, y + 6 * s)
-            },
-            Fill = roofFillBrush, Stroke = outline, StrokeThickness = 1.0 * s,
-            IsHitTestVisible = false
-        };
-        container.Children.Add(roof);
-
-        // Central clock and entrance.
-        var clock = new Ellipse
-        {
-            Width = 4 * s, Height = 4 * s, Fill = Brushes.WhiteSmoke,
-            Stroke = outline, StrokeThickness = 0.8 * s, IsHitTestVisible = false
-        };
-        Canvas.SetLeft(clock, x + 13 * s);
-        Canvas.SetTop(clock, y + 1.3 * s);
-        container.Children.Add(clock);
-        container.Children.Add(new Line
-        {
-            X1 = x + 15 * s, Y1 = y + 3.2 * s,
-            X2 = x + 15 * s, Y2 = y + 2.1 * s,
-            Stroke = outline, StrokeThickness = 0.65 * s, IsHitTestVisible = false
-        });
-        container.Children.Add(new Line
-        {
-            X1 = x + 15 * s, Y1 = y + 3.2 * s,
-            X2 = x + 16.1 * s, Y2 = y + 3.2 * s,
-            Stroke = outline, StrokeThickness = 0.65 * s, IsHitTestVisible = false
-        });
-
-        var door = new Rectangle
-        {
-            Width = 3.2 * s, Height = 5 * s, Fill = roofFillBrush,
-            Stroke = outline, StrokeThickness = 0.5 * s, IsHitTestVisible = false
-        };
-        Canvas.SetLeft(door, x + 13.4 * s);
-        Canvas.SetTop(door, y + 9 * s);
-        container.Children.Add(door);
-
-        // Six visible classroom windows, three on each wing.
-        foreach (double wx in new[] { 2.2, 6.2, 17.2, 21.2 })
-        {
-            var window = new Rectangle
-            {
-                Width = 2.1 * s, Height = 2.5 * s, Fill = glass,
-                Stroke = outline, StrokeThickness = 0.55 * s,
-                IsHitTestVisible = false
-            };
-            Canvas.SetLeft(window, x + wx * s);
-            Canvas.SetTop(window, y + 7.3 * s);
-            container.Children.Add(window);
-        }
-
-        container.Children.Add(new Line
-        {
-            X1 = x + 11 * s, Y1 = y + 14.5 * s,
-            X2 = x + 19 * s, Y2 = y + 14.5 * s,
-            Stroke = outline, StrokeThickness = 1.0 * s,
-            IsHitTestVisible = false
-        });
+        RenderOptions.SetBitmapScalingMode(sprite, BitmapScalingMode.HighQuality);
+        Canvas.SetLeft(sprite, x);
+        Canvas.SetTop(sprite, y);
+        container.Children.Add(sprite);
     }
 
     private static readonly Lazy<BitmapSource?> FactorySprite = new(LoadFactorySprite, LazyThreadSafetyMode.ExecutionAndPublication);
