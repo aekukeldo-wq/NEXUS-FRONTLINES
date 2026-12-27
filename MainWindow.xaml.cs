@@ -665,6 +665,26 @@ public partial class MainWindow : Window
         SetThemeBrush("Theme.PositiveButton", lightTheme ? "#BFE2D3" : "#28614F");
         SetThemeBrush("Theme.SecondaryButton", lightTheme ? "#C9DCE8" : "#36566D");
         SetThemeBrush("Theme.DangerButton", lightTheme ? "#E8C9CC" : "#713D45");
+
+        SetThemeBrush("Theme.HeaderSurface", lightTheme ? "#F7FAFC" : "#172D40");
+        SetThemeBrush("Theme.CardBorder", lightTheme ? "#C7D3DA" : "#29465A");
+        SetThemeBrush("Theme.PanelBorder", lightTheme ? "#C2D0D8" : "#2B4A5E");
+        SetThemeBrush("Theme.ListHover", lightTheme ? "#DCE8ED" : "#203A4D");
+        SetThemeBrush("Theme.LogoBackground", lightTheme ? "#D8EEE7" : "#1E594F");
+        SetThemeBrush("Theme.LogoText", lightTheme ? "#17634F" : "#75F0D0");
+        SetThemeBrush("Theme.HeaderText", lightTheme ? "#172B38" : "#F0F7FB");
+        SetThemeBrush("Theme.SubtleBorder", lightTheme ? "#A9BBC5" : "#426174");
+        SetThemeBrush("Theme.StatusBackground", lightTheme ? "#E3F1EC" : "#102A32");
+        SetThemeBrush("Theme.StatusBorder", lightTheme ? "#A9D4C5" : "#28665A");
+        SetThemeBrush("Theme.StatusText", lightTheme ? "#17634F" : "#8BE9D2");
+        SetThemeBrush("Theme.MapPanel", lightTheme ? "#DDE7E9" : "#0C1B28");
+        SetThemeBrush("Theme.MapHeader", lightTheme ? "#E5EDF1" : "#13283A");
+        SetThemeBrush("Theme.OverlayBackground", lightTheme ? "#E6F4F7F9" : "#D90B1A27");
+        SetThemeBrush("Theme.OverlayBorder", lightTheme ? "#9FB3BE" : "#52758A");
+        SetThemeBrush("Theme.StaticText", lightTheme ? "#334C59" : "#B7CCD7");
+        SetThemeBrush("Theme.MapFooter", lightTheme ? "#E2EBEF" : "#102131");
+        SetThemeBrush("Theme.MetricBackground", lightTheme ? "#EAF1F4" : "#142B3B");
+        SetThemeBrush("Theme.InnerPanel", lightTheme ? "#E6EEF2" : "#102333");
         ThemeButton.Content = lightTheme ? "Тёмная тема" : "Светлая тема";
     }
 
@@ -1366,7 +1386,7 @@ public partial class MainWindow : Window
                 bitmap.BeginInit();
                 bitmap.StreamSource = resource.Stream;
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+                bitmap.CreateOptions = BitmapCreateOptions.PreservePixelFormat;\n                DecodePixelWidth = 200;
                 bitmap.EndInit();
                 bitmap.Freeze();
                 return bitmap;
