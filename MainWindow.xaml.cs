@@ -206,6 +206,7 @@ public partial class MainWindow : Window
     private Canvas? regionsClipHost;
     private Canvas? infraLayer;
     private Canvas? capitalsLayer;
+    private readonly List<TextBlock> mapLabels = new();
     private System.Windows.Shapes.Path? selectedRegionPath;
     private readonly MatrixTransform mapTransform = new();
 
@@ -819,6 +820,12 @@ public partial class MainWindow : Window
     private void ApplyMapTransform()
     {
         mapTransform.Matrix = new Matrix(mapZoom, 0, 0, mapZoom, mapPan.X, mapPan.Y);
+
+        // Keep map labels at a constant screen size so the map zoom transform
+        // does not scale/rasterize glyphs and make country names look soft.
+        double inverseZoom = 1.0 / mapZoom;
+        foreach (TextBlock label in mapLabels)
+            label.RenderTransform = new ScaleTransform(inverseZoom, inverseZoom);
     }
 
     private void MarkRegionOwnerDirty(int regionIndex)
@@ -1029,6 +1036,7 @@ public partial class MainWindow : Window
     {
         if (capitalsLayer is null) return;
         capitalsLayer.Children.Clear();
+        mapLabels.Clear();
         double mw = Math.Max(1, lastMapWidth - 24), mh = Math.Max(1, lastMapHeight - 24);
         foreach (RegionState region in regions)
         {
@@ -1501,8 +1509,15 @@ public partial class MainWindow : Window
             Foreground = textBrush ?? defaultLabelBrush,
             FontSize = size,
             FontWeight = bold ? FontWeights.Bold : FontWeights.Normal,
-            IsHitTestVisible = false
+            IsHitTestVisible = false,
+            SnapsToDevicePixels = true,
+            UseLayoutRounding = true,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new ScaleTransform(1.0 / mapZoom, 1.0 / mapZoom)
         };
+        TextOptions.SetTextFormattingMode(label, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(label, TextRenderingMode.Grayscale);
+        mapLabels.Add(label);
         label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Canvas.SetLeft(label, centerX - label.DesiredSize.Width / 2);
         Canvas.SetTop(label, y);
