@@ -533,17 +533,14 @@ public partial class MainWindow : Window
         for (int i = 0; i < count; i++)
             sites[i] = new Point(regions[i].X, regions[i].Y);
 
-        // Build a normalized land mask and intersect each Voronoi province with it.
-        // Crucially, keep only the connected land component containing that province's
-        // site. A raw Voronoi polygon can cross sea and reappear on another coast/island;
-        // clipping only at draw time makes those separate pieces look like one region.
-        var landMask = new GeometryGroup { FillRule = FillRule.Nonzero };
-        foreach (List<Point> ring in landPolygons)
-        {
-            if (ring.Count >= 3)
-                landMask.Children.Add(CreatePolygonGeometry(ring));
-        }
-        landMask.Freeze();
+        // Intersect each province with individual land rings rather than one large
+        // GeometryGroup. The combined mask can contain many disjoint coast/island rings;
+        // WPF's CSG flattening may otherwise drop small components in the aggregate.
+        // We still keep the single connected component containing the province site.
+        var landRingGeometries = landPolygons
+            .Where(ring => ring.Count >= 3)
+            .Select(CreatePolygonGeometry)
+            .ToArray();
 
         var bufferA = new List<Point>(16);
         var bufferB = new List<Point>(16);
@@ -605,40 +602,49 @@ public partial class MainWindow : Window
             }
 
             StreamGeometry cellGeometry = CreatePolygonGeometry(bufferA);
-            Geometry clipped = Geometry.Combine(
-                cellGeometry, landMask, GeometryCombineMode.Intersect,
-                null, 0.00002, ToleranceType.Absolute);
-            PathGeometry flattened = clipped.GetFlattenedPathGeometry(
-                0.00002, ToleranceType.Absolute);
-
             List<Point>? selectedComponent = null;
             List<Point>? largestComponent = null;
             double largestArea = 0;
-            foreach (PathFigure figure in flattened.Figures)
+            const double clippingTolerance = 0.000001;
+
+            // Process each land ring independently. This avoids losing a valid province
+            // when a large multi-ring GeometryGroup produces an empty/partial CSG result.
+            foreach (Geometry landRing in landRingGeometries)
             {
-                if (!figure.IsClosed) continue;
-                List<Point> points = GetFlattenedFigurePoints(figure);
-                if (points.Count < 3) continue;
+                Geometry clipped = Geometry.Combine(
+                    cellGeometry, landRing, GeometryCombineMode.Intersect,
+                    null, clippingTolerance, ToleranceType.Absolute);
+                PathGeometry flattened = clipped.GetFlattenedPathGeometry(
+                    clippingTolerance, ToleranceType.Absolute);
 
-                double area = PolygonAreaMagnitude(points);
-                if (area > largestArea)
+                foreach (PathFigure figure in flattened.Figures)
                 {
-                    largestArea = area;
-                    largestComponent = points;
+                    if (!figure.IsClosed) continue;
+                    List<Point> points = GetFlattenedFigurePoints(figure);
+                    if (points.Count < 3) continue;
+
+                    double area = PolygonAreaMagnitude(points);
+                    if (area > largestArea)
+                    {
+                        largestArea = area;
+                        largestComponent = points;
+                    }
+
+                    var figureGeometry = new PathGeometry { FillRule = flattened.FillRule };
+                    figureGeometry.Figures.Add(figure.Clone());
+                    if (figureGeometry.FillContains(site))
+                    {
+                        selectedComponent = points;
+                        break;
+                    }
                 }
 
-                var figureGeometry = new PathGeometry { FillRule = flattened.FillRule };
-                figureGeometry.Figures.Add(figure.Clone());
-                if (figureGeometry.FillContains(site))
-                {
-                    selectedComponent = points;
-                    break;
-                }
+                if (selectedComponent is not null) break;
             }
 
-            // The site is generated on land, so the containing component should exist.
-            // The largest-component fallback protects against tiny floating-point edge
-            // discrepancies at a coastline without ever keeping multiple islands.
+            // Sites are sampled on land. If numerical boundary precision prevents the
+            // containment test, retain the largest actual land intersection rather than
+            // leaving an empty, still-clickable province in the simulation.
             regionCells.Add((selectedComponent ?? largestComponent ?? new List<Point>()).ToArray());
         }
     }
