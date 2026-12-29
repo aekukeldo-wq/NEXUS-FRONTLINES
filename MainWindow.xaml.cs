@@ -200,6 +200,9 @@ public partial class MainWindow : Window
     private readonly List<System.Windows.Shapes.Path> regionPaths = new();
     private readonly List<FrameworkElement?> regionInfraElements = new();
     private readonly Dictionary<int, List<int>> regionNeighbors = new();
+    private readonly List<(Point A, Point B, int FirstIndex, int SecondIndex)> sharedRegionEdges = new();
+    private Canvas? countryBordersLayer;
+    private readonly record struct RegionEdgeKey(long X1, long Y1, long X2, long Y2);
     private readonly Dictionary<(int X, int Y), List<int>> regionHitBuckets = new();
     private const double RegionHitBucketSize = 0.035;
 
@@ -311,6 +314,16 @@ public partial class MainWindow : Window
             }
             if (ring.Count >= 3)
             {
+                // Keep every exterior ring wound in the same direction. Mixed winding
+                // can cancel overlapping land polygons under the Nonzero fill rule and
+                // leave tiny unfilled patches along the map edges.
+                double signedArea = 0;
+                for (int i = 0; i < ring.Count; i++)
+                {
+                    Point a = ring[i], b = ring[(i + 1) % ring.Count];
+                    signedArea += a.X * b.Y - b.X * a.Y;
+                }
+                if (signedArea < 0) ring.Reverse();
                 landPolygons.Add(ring);
                 double minX = ring.Min(point => point.X);
                 double minY = ring.Min(point => point.Y);
@@ -547,46 +560,79 @@ public partial class MainWindow : Window
         }
     }
 
+    private static RegionEdgeKey MakeRegionEdgeKey(Point a, Point b)
+    {
+        const double precision = 1_000_000;
+        long ax = (long)Math.Round(a.X * precision);
+        long ay = (long)Math.Round(a.Y * precision);
+        long bx = (long)Math.Round(b.X * precision);
+        long by = (long)Math.Round(b.Y * precision);
+        return ax < bx || (ax == bx && ay <= by)
+            ? new RegionEdgeKey(ax, ay, bx, by)
+            : new RegionEdgeKey(bx, by, ax, ay);
+    }
+
+    private bool IsLandBoundary(Point a, Point b)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y;
+        double length = Math.Sqrt(dx * dx + dy * dy);
+        int samples = Math.Clamp((int)Math.Ceiling(length / .003), 3, 48);
+        double nx = length > 1e-9 ? -dy / length * .00002 : 0;
+        double ny = length > 1e-9 ? dx / length * .00002 : 0;
+
+        for (int i = 1; i < samples; i++)
+        {
+            double t = i / (double)samples;
+            var point = new Point(a.X + dx * t, a.Y + dy * t);
+            if (IsLand(point) ||
+                IsLand(new Point(point.X + nx, point.Y + ny)) ||
+                IsLand(new Point(point.X - nx, point.Y - ny)))
+                return true;
+        }
+        return false;
+    }
+
     private void BuildRegionNeighborCache()
     {
         regionNeighbors.Clear();
-        const double neighborDistanceSquared = .0035;
-        double cellSize = Math.Sqrt(neighborDistanceSquared);
-        var buckets = new Dictionary<(int X, int Y), List<int>>();
+        sharedRegionEdges.Clear();
+        var edgeOwners = new Dictionary<RegionEdgeKey, (int RegionIndex, Point A, Point B)>();
 
         for (int i = 0; i < regions.Count; i++)
             regionNeighbors[regions[i].Id] = new List<int>(6);
 
-        // Only the current and eight surrounding buckets can contain a
-        // neighbor. The exact distance test is retained after candidate lookup.
-        for (int i = 0; i < regions.Count; i++)
+        // Adjacency is derived from actual shared Voronoi-cell edges, not from
+        // distance between region centers. A close region across a bay or sea
+        // is therefore not a legal land neighbor.
+        for (int i = 0; i < regionCells.Count; i++)
         {
-            RegionState region = regions[i];
-            int cellX = (int)Math.Floor(region.X / cellSize);
-            int cellY = (int)Math.Floor(region.Y / cellSize);
-            List<int> neighbors = regionNeighbors[region.Id];
+            Point[] cell = regionCells[i];
+            if (cell.Length < 3) continue;
 
-            for (int offsetY = -1; offsetY <= 1; offsetY++)
-            for (int offsetX = -1; offsetX <= 1; offsetX++)
+            for (int edgeIndex = 0; edgeIndex < cell.Length; edgeIndex++)
             {
-                if (!buckets.TryGetValue((cellX + offsetX, cellY + offsetY), out List<int>? candidates))
-                    continue;
+                Point a = cell[edgeIndex];
+                Point b = cell[(edgeIndex + 1) % cell.Length];
+                if (DistanceSquared(a, b) < 1e-12) continue;
 
-                foreach (int candidateIndex in candidates)
+                RegionEdgeKey key = MakeRegionEdgeKey(a, b);
+                if (!edgeOwners.TryGetValue(key, out var previous))
                 {
-                    RegionState candidate = regions[candidateIndex];
-                    if (DistanceSquared(new Point(region.X, region.Y),
-                        new Point(candidate.X, candidate.Y)) >= neighborDistanceSquared)
-                        continue;
-
-                    neighbors.Add(candidate.Id);
-                    regionNeighbors[candidate.Id].Add(region.Id);
+                    edgeOwners[key] = (i, a, b);
+                    continue;
                 }
-            }
 
-            if (!buckets.TryGetValue((cellX, cellY), out List<int>? bucket))
-                buckets[(cellX, cellY)] = bucket = new List<int>();
-            bucket.Add(i);
+                if (previous.RegionIndex == i || !IsLandBoundary(a, b)) continue;
+
+                int otherIndex = previous.RegionIndex;
+                int regionId = regions[i].Id;
+                int otherId = regions[otherIndex].Id;
+                if (!regionNeighbors[regionId].Contains(otherId))
+                    regionNeighbors[regionId].Add(otherId);
+                if (!regionNeighbors[otherId].Contains(regionId))
+                    regionNeighbors[otherId].Add(regionId);
+                sharedRegionEdges.Add((a, b, otherIndex, i));
+            }
         }
     }
 
@@ -999,6 +1045,15 @@ public partial class MainWindow : Window
 
         // Layer order: Ocean -> Land -> Region fills -> Infrastructure (now visible!) -> Selection -> Capitals & Title.
         MapCanvas.Children.Add(regionsClipHost);
+        countryBordersLayer = new Canvas
+        {
+            Width = width,
+            Height = height,
+            Clip = land,
+            IsHitTestVisible = false
+        };
+        MapCanvas.Children.Add(countryBordersLayer);
+        RebuildCountryBorders();
         MapCanvas.Children.Add(infraLayer);
 
         selectedRegionPath = new System.Windows.Shapes.Path
@@ -1023,6 +1078,67 @@ public partial class MainWindow : Window
         MapCanvas.Children.Add(capitalsLayer);
         RebuildCapitalLayer();
         FinishPerformanceTimer("DrawMap full rebuild", drawStartedAt, regions.Count);
+    }
+
+    private void RebuildCountryBorders()
+    {
+        if (countryBordersLayer is null) return;
+        countryBordersLayer.Children.Clear();
+        if (sharedRegionEdges.Count == 0 || nations.Count == 0) return;
+
+        double mw = Math.Max(1, lastMapWidth - 24);
+        double mh = Math.Max(1, lastMapHeight - 24);
+        var outlines = new GeometryGroup[nations.Count];
+        for (int i = 0; i < outlines.Length; i++)
+            outlines[i] = new GeometryGroup();
+
+        foreach (var edge in sharedRegionEdges)
+        {
+            int firstOwner = regions[edge.FirstIndex].Owner;
+            int secondOwner = regions[edge.SecondIndex].Owner;
+            if (firstOwner == secondOwner) continue;
+
+            int owner = firstOwner >= 0 && firstOwner < nations.Count
+                ? firstOwner
+                : secondOwner >= 0 && secondOwner < nations.Count ? secondOwner : -1;
+            if (owner < 0) continue;
+
+            Point a = new(12 + edge.A.X * mw, 12 + edge.A.Y * mh);
+            Point b = new(12 + edge.B.X * mw, 12 + edge.B.Y * mh);
+            outlines[owner].Children.Add(new LineGeometry(a, b));
+        }
+
+        for (int owner = 0; owner < outlines.Length; owner++)
+        {
+            GeometryGroup geometry = outlines[owner];
+            if (geometry.Children.Count == 0) continue;
+            geometry.Freeze();
+
+            Color baseColor = nations[owner].Color;
+            var accent = new SolidColorBrush(Color.FromArgb(
+                218,
+                (byte)Math.Min(255, baseColor.R + 48),
+                (byte)Math.Min(255, baseColor.G + 48),
+                (byte)Math.Min(255, baseColor.B + 48)));
+            accent.Freeze();
+
+            countryBordersLayer.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = geometry,
+                Stroke = new SolidColorBrush(Color.FromArgb(155, 22, 34, 42)),
+                StrokeThickness = 2.8,
+                StrokeLineJoin = PenLineJoin.Round,
+                IsHitTestVisible = false
+            });
+            countryBordersLayer.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = geometry,
+                Stroke = accent,
+                StrokeThickness = 1.35,
+                StrokeLineJoin = PenLineJoin.Round,
+                IsHitTestVisible = false
+            });
+        }
     }
 
     private void RebuildCapitalLayer()
@@ -1075,6 +1191,7 @@ public partial class MainWindow : Window
 
     private void ApplyIncrementalMapUpdates()
     {
+        bool ownershipChanged = dirtyRegionOwners.Count > 0;
         if (dirtyRegionOwners.Count > 0)
         {
             foreach (int idx in dirtyRegionOwners)
@@ -1084,6 +1201,7 @@ public partial class MainWindow : Window
             }
             dirtyRegionOwners.Clear();
         }
+        if (ownershipChanged) RebuildCountryBorders();
 
         if (dirtyRegionInfra.Count > 0 && infraLayer is not null)
         {
@@ -1245,13 +1363,6 @@ public partial class MainWindow : Window
                 IsHitTestVisible = false
             });
 
-        if (region.Owner < 0 && region.Development == 0 && !hasAnyBuilding)
-        {
-            var dot = new Ellipse { Width = 3, Height = 3, Fill = Brushes.WhiteSmoke, IsHitTestVisible = false };
-            Canvas.SetLeft(dot, center.X - 1.5);
-            Canvas.SetTop(dot, center.Y - 1.5);
-            container.Children.Add(dot);
-        }
         return container;
     }
 
