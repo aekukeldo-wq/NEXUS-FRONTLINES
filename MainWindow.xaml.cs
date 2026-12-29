@@ -413,7 +413,8 @@ public partial class MainWindow : Window
         // A jittered geographic lattice produces hundreds of irregular Voronoi provinces.
         var sites = new List<Point>();
         var rng = new Random(241);
-        const int columns = 34, rows = 25;
+        // Roughly one quarter of the old province count: fewer, larger regions.
+        const int columns = 17, rows = 13;
         for (int row = 0; row < rows; row++)
         for (int column = 0; column < columns; column++)
         {
@@ -466,7 +467,7 @@ public partial class MainWindow : Window
                 Troops = owner >= 0 ? 80 : rng.Next(2, 9)
             });
         }
-        if (regions.Count < 250)
+        if (regions.Count < 90)
             throw new InvalidOperationException("Недостаточно регионов для карты Европы.");
         RebuildRegionIndexCache();
         long cellsStartedAt = StartPerformanceTimer();
@@ -481,6 +482,49 @@ public partial class MainWindow : Window
         landGeometry = null;
     }
 
+    private static StreamGeometry CreatePolygonGeometry(IReadOnlyList<Point> points)
+    {
+        var geometry = new StreamGeometry();
+        using (StreamGeometryContext context = geometry.Open())
+        {
+            context.BeginFigure(points[0], true, true);
+            if (points.Count > 1)
+            {
+                var remaining = new Point[points.Count - 1];
+                for (int i = 1; i < points.Count; i++) remaining[i - 1] = points[i];
+                context.PolyLineTo(remaining, true, false);
+            }
+        }
+        geometry.Freeze();
+        return geometry;
+    }
+
+    private static List<Point> GetFlattenedFigurePoints(PathFigure figure)
+    {
+        var points = new List<Point>(figure.Segments.Count + 1) { figure.StartPoint };
+        foreach (PathSegment segment in figure.Segments)
+        {
+            if (segment is LineSegment line)
+                points.Add(line.Point);
+            else if (segment is PolyLineSegment polyline)
+                points.AddRange(polyline.Points);
+        }
+        if (points.Count > 1 && DistanceSquared(points[0], points[^1]) < 1e-14)
+            points.RemoveAt(points.Count - 1);
+        return points;
+    }
+
+    private static double PolygonAreaMagnitude(IReadOnlyList<Point> points)
+    {
+        double area = 0;
+        for (int i = 0; i < points.Count; i++)
+        {
+            Point a = points[i], b = points[(i + 1) % points.Count];
+            area += a.X * b.Y - b.X * a.Y;
+        }
+        return Math.Abs(area) * 0.5;
+    }
+
     private void BuildRegionCells()
     {
         regionCells.Clear();
@@ -488,6 +532,18 @@ public partial class MainWindow : Window
         var sites = new Point[count];
         for (int i = 0; i < count; i++)
             sites[i] = new Point(regions[i].X, regions[i].Y);
+
+        // Build a normalized land mask and intersect each Voronoi province with it.
+        // Crucially, keep only the connected land component containing that province's
+        // site. A raw Voronoi polygon can cross sea and reappear on another coast/island;
+        // clipping only at draw time makes those separate pieces look like one region.
+        var landMask = new GeometryGroup { FillRule = FillRule.Nonzero };
+        foreach (List<Point> ring in landPolygons)
+        {
+            if (ring.Count >= 3)
+                landMask.Children.Add(CreatePolygonGeometry(ring));
+        }
+        landMask.Freeze();
 
         var bufferA = new List<Point>(16);
         var bufferB = new List<Point>(16);
@@ -508,7 +564,7 @@ public partial class MainWindow : Window
             {
                 if (i == j) continue;
                 double dSq = DistanceSquared(site, sites[j]);
-                if (dSq > 0.04) continue; // Local cutoff; only nearby sites clip a Voronoi cell.
+                if (dSq > 0.04) continue;
                 candidateIndices[candCount] = j;
                 candidateDistances[candCount] = dSq;
                 candCount++;
@@ -529,7 +585,6 @@ public partial class MainWindow : Window
 
             for (int k = 0; k < candCount && bufferA.Count > 0; k++)
             {
-                // Half-plane distance check: if all current vertices are strictly closer to site than to other, skip.
                 double distSq = candidateDistances[k];
                 double maxVertDistSq = 0;
                 for (int v = 0; v < bufferA.Count; v++)
@@ -542,7 +597,49 @@ public partial class MainWindow : Window
                 ClipCellInPlace(bufferA, bufferB, site, sites[candidateIndices[k]]);
                 (bufferA, bufferB) = (bufferB, bufferA);
             }
-            regionCells.Add(bufferA.ToArray());
+
+            if (bufferA.Count < 3)
+            {
+                regionCells.Add(Array.Empty<Point>());
+                continue;
+            }
+
+            StreamGeometry cellGeometry = CreatePolygonGeometry(bufferA);
+            Geometry clipped = Geometry.Combine(
+                cellGeometry, landMask, GeometryCombineMode.Intersect,
+                null, 0.00002, ToleranceType.Absolute);
+            PathGeometry flattened = clipped.GetFlattenedPathGeometry(
+                0.00002, ToleranceType.Absolute);
+
+            List<Point>? selectedComponent = null;
+            List<Point>? largestComponent = null;
+            double largestArea = 0;
+            foreach (PathFigure figure in flattened.Figures)
+            {
+                if (!figure.IsClosed) continue;
+                List<Point> points = GetFlattenedFigurePoints(figure);
+                if (points.Count < 3) continue;
+
+                double area = PolygonAreaMagnitude(points);
+                if (area > largestArea)
+                {
+                    largestArea = area;
+                    largestComponent = points;
+                }
+
+                var figureGeometry = new PathGeometry { FillRule = flattened.FillRule };
+                figureGeometry.Figures.Add(figure.Clone());
+                if (figureGeometry.FillContains(site))
+                {
+                    selectedComponent = points;
+                    break;
+                }
+            }
+
+            // The site is generated on land, so the containing component should exist.
+            // The largest-component fallback protects against tiny floating-point edge
+            // discrepancies at a coastline without ever keeping multiple islands.
+            regionCells.Add((selectedComponent ?? largestComponent ?? new List<Point>()).ToArray());
         }
     }
 
@@ -1060,13 +1157,13 @@ public partial class MainWindow : Window
         {
             Fill = Brushes.Transparent,
             Stroke = new SolidColorBrush(Color.FromRgb(235, 255, 249)),
-            StrokeThickness = 3.0,
+            StrokeThickness = 1.8,
             Effect = new System.Windows.Media.Effects.DropShadowEffect
             {
                 Color = Color.FromRgb(74, 236, 196),
-                BlurRadius = 18,
+                BlurRadius = 10,
                 ShadowDepth = 0,
-                Opacity = 0.82
+                Opacity = 0.48
             },
             Clip = land,
             IsHitTestVisible = false,
@@ -2074,7 +2171,7 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
     private sealed class BackupData
     {
         public int FormatVersion { get; set; } = 1;
-        public int MapVersion { get; set; } = 2;
+        public int MapVersion { get; set; } = 3;
         public int Player { get; set; }
         public int Selected { get; set; }
         public int Month { get; set; }
@@ -2283,7 +2380,7 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
             backup.Events.Any(entry => entry is null || entry.Length > 2_000))
             throw new InvalidDataException("Файл не является корректной резервной копией NEXUS.");
 
-        if (backup.MapVersion == 2 && backup.Regions is { Count: > MaxRegionsCount })
+        if (backup.MapVersion is 2 or 3 && backup.Regions is { Count: > MaxRegionsCount })
             throw new InvalidDataException("Сохранение содержит слишком много регионов.");
 
         return backup;
@@ -2291,7 +2388,9 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
 
     private void ApplyBackupData(BackupData backup)
     {
-        bool hasValidSavedRegions = backup.MapVersion == 2 && backup.Regions is { Count: >= 200 };
+        // Version 2 used tiny, coast-spanning cells. Regenerate its map with the
+        // new larger, connected provinces while retaining the saved nation economy.
+        bool hasValidSavedRegions = backup.MapVersion == 3 && backup.Regions is { Count: >= 90 };
         CreateInitialNations(generateRegions: !hasValidSavedRegions);
 
         foreach (NationBackup saved in backup.Nations)
