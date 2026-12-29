@@ -983,7 +983,7 @@ public partial class MainWindow : Window
     {
         long drawStartedAt = StartPerformanceTimer();
         if (MapCanvas.ActualWidth < 10 || MapCanvas.ActualHeight < 10 ||
-            nations.Count != 8 || regions.Count < 200 || landPolygons.Count == 0) return;
+            nations.Count != 8 || regions.Count < 90 || landPolygons.Count == 0) return;
 
         double width = MapCanvas.ActualWidth, height = MapCanvas.ActualHeight;
         ApplyMapTransform();
@@ -2459,7 +2459,7 @@ private static int GetBuildLevel(Nation country, RegionState? region, string key
                 });
             }
 
-            if (validatedRegions.Count >= 200)
+            if (validatedRegions.Count >= 90)
             {
                 regions.Clear();
                 regions.AddRange(validatedRegions);
